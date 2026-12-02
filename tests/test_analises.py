@@ -1,0 +1,119 @@
+import copy
+import uuid
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from app.analises import AnaliseRequest, hash_conteudo
+from app.config import settings
+from app.main import app
+
+URL = "/v1/monitoramento-opcoes/analises"
+BODY = {
+    "periodo": {"inicio": "2026-12-02T16:10:00-03:00", "fim": "2026-12-02T17:10:00-03:00"},
+    "moeda": "BRL",
+    "operacoes": [{
+        "id_operacao": "PETRX429-venda-2026-11-30",
+        "status": "estimativa",
+        "fluxo_montagem": 180.00,
+        "fluxo_saida_estimado": -160.00,
+        "resultado_bruto_estimado": 20.00,
+        "pontas": [{
+            "codigo": "PETRX429", "lado_saida": "compra", "quantidade": 200,
+            "preco_saida_unitario": 0.80, "fonte_preco_saida": "ultimo_negocio",
+            "preco_saida_em": "2026-12-02T17:05:50-03:00",
+        }],
+    }],
+}
+
+
+def body(**mut):
+    b = copy.deepcopy(BODY)
+    b.update(mut)
+    return b
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:
+        yield c
+    with psycopg.connect(settings.database_url) as conn:
+        conn.execute("DELETE FROM cotacoes.analise WHERE idempotency_key LIKE 'teste-%'")
+
+
+@pytest.fixture
+def h():
+    return {"Authorization": f"Bearer {settings.api_token}",
+            "Idempotency-Key": f"teste-{uuid.uuid4()}"}
+
+
+# ---- validação (não precisa de gravação) ----
+def test_hash_ignora_formato_numerico_e_fuso():
+    a = AnaliseRequest(**BODY)
+    b = copy.deepcopy(BODY)
+    b["operacoes"][0]["fluxo_montagem"] = 180.0
+    b["periodo"]["inicio"] = "2026-12-02T19:10:00+00:00"
+    assert hash_conteudo(a) == hash_conteudo(AnaliseRequest(**b))
+
+
+def test_sem_token_401(client, h):
+    assert client.post(URL, json=BODY, headers={"Idempotency-Key": h["Idempotency-Key"]}).status_code == 401
+    assert client.post(URL, json=BODY, headers={**h, "Authorization": "Bearer errado"}).status_code == 401
+
+
+def test_sem_idempotency_key_422(client, h):
+    assert client.post(URL, json=BODY, headers={"Authorization": h["Authorization"]}).status_code == 422
+
+
+def test_resultado_inconsistente_422(client, h):
+    b = copy.deepcopy(BODY)
+    b["operacoes"][0]["resultado_bruto_estimado"] = 25
+    assert client.post(URL, json=b, headers=h).status_code == 422
+
+
+def test_dados_insuficientes_com_valor_422(client, h):
+    b = copy.deepcopy(BODY)
+    b["operacoes"][0]["status"] = "dados_insuficientes"
+    assert client.post(URL, json=b, headers=h).status_code == 422
+
+
+def test_estimativa_ponta_sem_preco_422(client, h):
+    b = copy.deepcopy(BODY)
+    b["operacoes"][0]["pontas"][0]["preco_saida_unitario"] = None
+    assert client.post(URL, json=b, headers=h).status_code == 422
+
+
+# ---- idempotência (grava no banco de homologação) ----
+def test_cria_reenvia_e_conflita(client, h):
+    r1 = client.post(URL, json=BODY, headers=h)
+    assert r1.status_code == 201, r1.text
+    r2 = client.post(URL, json=BODY, headers=h)
+    assert r2.status_code == 200
+    assert r2.json()["id_analise"] == r1.json()["id_analise"]
+
+    outro = copy.deepcopy(BODY)
+    outro["operacoes"][0]["fluxo_montagem"] = 181
+    outro["operacoes"][0]["resultado_bruto_estimado"] = 21
+    assert client.post(URL, json=outro, headers=h).status_code == 409
+
+    with psycopg.connect(settings.database_url) as conn:
+        n = conn.execute(
+            "SELECT count(*) FROM cotacoes.analise WHERE idempotency_key = %s", (h["Idempotency-Key"],)
+        ).fetchone()[0]
+    assert n == 1
+
+
+def test_dados_insuficientes_grava_nulos(client, h):
+    b = copy.deepcopy(BODY)
+    op = b["operacoes"][0]
+    op.update(status="dados_insuficientes", fluxo_saida_estimado=None, resultado_bruto_estimado=None)
+    op["pontas"][0].update(preco_saida_unitario=None, fonte_preco_saida=None, preco_saida_em=None)
+    r = client.post(URL, json=b, headers=h)
+    assert r.status_code == 201, r.text
+    with psycopg.connect(settings.database_url) as conn:
+        row = conn.execute(
+            "SELECT status, fluxo_saida_estimado, resultado_bruto_estimado "
+            "FROM cotacoes.analise_operacao WHERE id_analise = %s", (r.json()["id_analise"],)
+        ).fetchone()
+    assert row == ("dados_insuficientes", None, None)
