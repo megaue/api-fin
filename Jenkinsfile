@@ -3,14 +3,11 @@ pipeline {
 
     parameters {
         string(name: 'BRANCH_NAME', defaultValue: 'main', description: 'Branch a ser executada')
-        string(name: 'REGISTRY', defaultValue: 'registry.megaue.com.br', description: 'Registry de imagens')
-        string(name: 'REGISTRY_CREDENTIALS_ID', defaultValue: 'registry-credentials', description: 'Credencial Jenkins (usuário/senha) do registry')
     }
 
     environment {
-        // fallback p/ default: builds disparados sem parâmetros (ex.: 1º build após mudar o Jenkinsfile) vêm com params vazios
-        REGISTRY = "${params.REGISTRY ?: 'registry.megaue.com.br'}"
-        IMAGE = "${params.REGISTRY ?: 'registry.megaue.com.br'}/api-fin"
+        REGISTRY = 'registry.megaue.com.br'
+        IMAGE = 'registry.megaue.com.br/api-fin'
         TAG   = "${env.GIT_COMMIT?.take(8) ?: env.BUILD_NUMBER}"
     }
 
@@ -40,7 +37,7 @@ pipeline {
         stage('Push') {
             when { expression { (params.BRANCH_NAME ?: 'main') == 'main' } }
             steps {
-                withCredentials([usernamePassword(credentialsId: (params.REGISTRY_CREDENTIALS_ID ?: 'registry-credentials'),
+                withCredentials([usernamePassword(credentialsId: 'registry-credentials',
                                                   usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
                     sh '''
                         echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
