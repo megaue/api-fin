@@ -2,7 +2,8 @@ pipeline {
     agent any
 
     parameters {
-        string(name: 'REGISTRY', defaultValue: '', description: 'Registry de imagens, ex.: registry.exemplo.com/megaue')
+        string(name: 'BRANCH_NAME', defaultValue: 'main', description: 'Branch a ser executada')
+        string(name: 'REGISTRY', defaultValue: 'registry.megaue.com.br', description: 'Registry de imagens')
         string(name: 'REGISTRY_CREDENTIALS_ID', defaultValue: 'registry-credentials', description: 'Credencial Jenkins (usuário/senha) do registry')
     }
 
@@ -19,12 +20,13 @@ pipeline {
 
     stages {
         stage('Testes') {
-            agent { docker { image 'python:3.13-slim'; args '-u root' } }
+            // roda no mesmo nó (docker run) — `agent { docker }` num stage exigiria um 2º executor
+            // e trava o build, pois o Jenkins tem só 1 executor e o `agent any` já o ocupa.
             steps {
                 // só testes unitários: os de integração (RUN_INTEGRATION=1) gravam no banco
                 sh '''
-                    pip install --no-cache-dir -r requirements.txt
-                    python -m pytest -q
+                    docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$WORKSPACE":/src:ro python:3.13-slim sh -c \
+                      "cp -r /src /app && cd /app && pip install --no-cache-dir -r requirements.txt && python -m pytest -q -p no:cacheprovider"
                 '''
             }
         }
@@ -34,7 +36,7 @@ pipeline {
         }
 
         stage('Push') {
-            when { branch 'main' }
+            when { expression { params.BRANCH_NAME == 'main' } }
             steps {
                 withCredentials([usernamePassword(credentialsId: params.REGISTRY_CREDENTIALS_ID,
                                                   usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
@@ -48,7 +50,7 @@ pipeline {
         }
 
         stage('Deploy') {
-            when { branch 'main' }
+            when { expression { params.BRANCH_NAME == 'main' } }
             steps {
                 // TODO(devops): implantar "$IMAGE:$TAG" no ambiente alvo, injetando como segredos
                 // as variáveis DATABASE_URL e API_TOKEN (ver DEPLOY.md). Nunca registrar seus valores no log.
