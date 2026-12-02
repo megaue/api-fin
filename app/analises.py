@@ -99,6 +99,13 @@ class AnaliseRequest(BaseModel):
     periodo: PeriodoAnalise
     moeda: str = Field(pattern=r"^[A-Za-z]{3}$")
     operacoes: list[Operacao] = Field(min_length=1)
+    comentario_analise: str | None = Field(default=None, max_length=20000)
+
+    @field_validator("comentario_analise")
+    @classmethod
+    def _comentario(cls, v):
+        v = (v or "").strip()
+        return v or None
 
     @field_validator("moeda")
     @classmethod
@@ -146,11 +153,12 @@ def gravar(conn, chave: str, req: AnaliseRequest) -> tuple[bool, uuid.UUID, date
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(
             """INSERT INTO cotacoes.analise
-                   (id_analise, idempotency_key, hash_conteudo, periodo_inicio, periodo_fim, moeda)
-               VALUES (%s, %s, %s, %s, %s, %s)
+                   (id_analise, idempotency_key, hash_conteudo, periodo_inicio, periodo_fim, moeda, comentario_analise)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (idempotency_key) DO NOTHING
                RETURNING criado_em""",
-            (novo_id, chave, h, req.periodo.inicio, req.periodo.fim, req.moeda),
+            (novo_id, chave, h, req.periodo.inicio, req.periodo.fim, req.moeda,
+             req.comentario_analise),
         )
         row = cur.fetchone()
         if row is None:

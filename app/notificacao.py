@@ -1,3 +1,4 @@
+import re
 import logging
 from datetime import datetime
 from decimal import Decimal
@@ -56,6 +57,33 @@ def _td(txt, cor=None, bold=False, align="right") -> str:
     return f'<td style="{est}">{txt}</td>'
 
 
+def _comentario_html(txt) -> str:
+    """Comentário em texto livre: parágrafos (linha em branco), quebras simples,
+    listas ('- ', '* ', '• ') e títulos curtos terminados em ':' em negrito."""
+    if not txt:
+        return ""
+    blocos = []
+    for par in re.split(r"\n\s*\n", txt.replace("\r\n", "\n").strip()):
+        linhas = [l.rstrip() for l in par.split("\n") if l.strip()]
+        itens = [re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", l) for l in linhas]
+        if all(re.match(r"^\s*([-*•]|\d+[.)])\s+", l) for l in linhas):
+            lis = "".join(f'<li style="margin:2px 0">{escape(i)}</li>' for i in itens)
+            blocos.append(f'<ul style="margin:6px 0 10px;padding-left:20px">{lis}</ul>')
+            continue
+        html = []
+        for l in linhas:
+            e = escape(l.strip())
+            if len(l) <= 80 and l.rstrip().endswith(":"):
+                e = f"<strong>{e}</strong>"
+            html.append(e)
+        blocos.append(f'<p style="margin:0 0 10px">{"<br>".join(html)}</p>')
+    return ('<div style="margin-top:20px;padding:12px 16px;background:#f9fafb;border:1px solid #e5e7eb;'
+            'border-left:4px solid #6b7280;font-size:14px;line-height:1.5;color:#111827">'
+            '<div style="font-size:12px;font-weight:bold;color:#6b7280;text-transform:uppercase;'
+            'letter-spacing:.5px;margin-bottom:8px">Comentário da análise</div>'
+            + "".join(blocos) + '</div>')
+
+
 def montar_html(id_, criado_em, chave, req) -> str:
     m = req.moeda
     linhas, tot_mont, tot_saida, tot_res, tot_base = [], Decimal(0), Decimal(0), Decimal(0), Decimal(0)
@@ -91,6 +119,7 @@ Período: {_dt(req.periodo.inicio)} → {_dt(req.periodo.fim)} (Brasília) · Mo
 Recebida em: {_dt(criado_em)} · {len(req.operacoes)} operações</p>
 <table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;font-size:14px;border:1px solid #e5e7eb">
 <thead><tr>{cab}</tr></thead><tbody>{"".join(linhas)}{rodape}</tbody></table>
+{_comentario_html(req.comentario_analise)}
 </div>"""
 
 

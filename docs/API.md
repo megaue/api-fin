@@ -102,6 +102,7 @@ O agendador envia, a cada execução, todas as posições analisadas. A API grav
     "fim": "2026-12-02T17:10:00-03:00"
   },
   "moeda": "BRL",
+  "comentario_analise": "Resumo:\nMercado volátil.\n\n- PETRX429 perto do strike\n- Rever amanhã",
   "operacoes": [
     {
       "id_operacao": "PETRX429-venda-2026-11-30",
@@ -150,6 +151,7 @@ O agendador envia, a cada execução, todas as posições analisadas. A API grav
 | `periodo.inicio` / `periodo.fim` | datetime com fuso | `fim >= inicio` |
 | `moeda` | string | 3 letras (ISO 4217), normalizada para maiúsculas |
 | `operacoes` | lista | ≥ 1 item; `id_operacao` único no envio |
+| `comentario_analise` | string \| null | opcional, até 20.000 caracteres, texto livre. Vai no e-mail abaixo da tabela: linha em branco separa parágrafos, linhas iniciadas por `- `, `* ` ou `1. ` viram lista, linha curta terminada em `:` vira título. Entra na comparação de idempotência |
 
 **Operação**
 

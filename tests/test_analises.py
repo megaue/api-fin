@@ -157,3 +157,26 @@ def test_email_montado_e_envio_nao_quebra(monkeypatch):
         raise OSError("sem rede")
     monkeypatch.setattr(notificacao.httpx, "post", quebra)
     notificacao.notificar_analise("id-1", None, "k", req)  # não levanta
+
+
+def test_comentario_no_email_abaixo_da_tabela():
+    from datetime import datetime, timezone
+    from app import notificacao
+    from app.analises import AnaliseRequest, hash_conteudo
+
+    base = {
+        "periodo": {"inicio": "2026-12-02T10:00:00-03:00", "fim": "2026-12-02T17:10:00-03:00"},
+        "moeda": "BRL",
+        "operacoes": [{
+            "id_operacao": "op-1", "status": "dados_insuficientes", "fluxo_montagem": "100.00",
+            "pontas": [{"codigo": "PETRA100", "lado_saida": "venda", "quantidade": 1}],
+        }],
+    }
+    com = AnaliseRequest(**base, comentario_analise="Resumo:\nMercado <volátil>.\n\n- item um\n- item dois")
+    html = notificacao.montar_html("id", datetime.now(timezone.utc), "k", com)
+    assert html.index("</table>") < html.index("Comentário da análise")
+    assert "&lt;volátil&gt;" in html and "<li" in html and "<strong>Resumo:</strong>" in html
+    sem = AnaliseRequest(**base, comentario_analise="   ")
+    assert sem.comentario_analise is None
+    assert "Comentário da análise" not in notificacao.montar_html("id", datetime.now(timezone.utc), "k", sem)
+    assert hash_conteudo(com) != hash_conteudo(sem)
