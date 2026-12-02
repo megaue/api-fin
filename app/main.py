@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -29,6 +30,15 @@ async def lifespan(app: FastAPI):
     app.state.pool.close()
     app.state.write_pool.close()
 
+
+# uvicorn só configura os próprios loggers; sem isso os INFO do app não aparecem
+_h = logging.StreamHandler()
+_h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+_log_notif = logging.getLogger("notificacao")
+if not _log_notif.handlers:
+    _log_notif.addHandler(_h)
+_log_notif.setLevel(logging.INFO)
+_log_notif.propagate = False
 
 app = FastAPI(title="API de Cotações", version="1.1.0", lifespan=lifespan)
 app.include_router(analises_router)

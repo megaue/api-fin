@@ -27,3 +27,7 @@ Headers: `Authorization: Bearer <API_TOKEN>`, `Idempotency-Key`, `Content-Type: 
 - `status`: `estimativa` (exige fluxo de saída, resultado = montagem + saída e preço/fonte/horário em todas as pontas) ou `dados_insuficientes` (fluxo de saída e resultado devem ser `null`).
 - Tabelas: `sql/001_analise.sql` (`analise`, `analise_operacao`, `analise_ponta`). Aplicar com `psql -f`.
 - Testes de integração gravam no banco configurado (chaves `teste-*`, removidas ao final).
+
+## Documentação
+
+- Guia de integração (endpoints, exemplos, erros): [docs/API.md](docs/API.md)
