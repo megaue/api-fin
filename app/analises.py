@@ -6,11 +6,12 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .config import settings
+from .notificacao import notificar_analise
 
 router = APIRouter(prefix="/v1/monitoramento-opcoes", tags=["monitoramento-opcoes"])
 _bearer = HTTPBearer(auto_error=False)
@@ -193,6 +194,7 @@ def criar_analise(
     req: AnaliseRequest,
     response: Response,
     request: Request,
+    tarefas: BackgroundTasks,
     idempotency_key: Annotated[str, Header(min_length=1, max_length=200)],
 ):
     with request.app.state.write_pool.connection() as conn:
@@ -201,4 +203,7 @@ def criar_analise(
         if h != hash_conteudo(req):
             raise HTTPException(409, "Idempotency-Key já utilizada com conteúdo diferente")
         response.status_code = 200
+    else:
+        # só em análise nova (reenvio idempotente não reenvia e-mail); falha de e-mail não afeta a resposta
+        tarefas.add_task(notificar_analise, id_, criado_em, idempotency_key, req)
     return AnaliseResponse(id_analise=id_, criado_em=criado_em)

@@ -1,0 +1,30 @@
+# Deploy — api-fin
+
+Imagem Docker (`Dockerfile`), porta **8000**, health check em `GET /health`. Pipeline em `Jenkinsfile`.
+
+## Variáveis de ambiente (injetar como SEGREDOS; nunca no Git/imagem/log)
+
+| Variável | Obrigatória | Descrição |
+|---|---|---|
+| `DATABASE_URL` | sim | `postgresql://USUARIO:SENHA@HOST:PORTA/cotacao`. Dentro do cluster o host é `10.10.0.3`; fora, exige IP liberado na porta 15341 no hPanel. |
+| `API_TOKEN` | sim | Token Bearer do `POST /v1/monitoramento-opcoes/analises`. Gerar um novo por ambiente (`python -c "import secrets;print(secrets.token_urlsafe(32))"`). O agendador usa o mesmo valor. |
+| `POOL_MAX_SIZE` | não (5) | Conexões por worker no pool de leitura. O banco aceita no máximo 20 no total; a escrita usa mais 2 por worker. Com 2 workers o uso é ~14. |
+| `MAX_CODIGOS` | não (200) | Máx. de códigos por consulta. |
+| `MAX_JANELA_DIAS` | não (31) | Janela máxima de consulta. |
+| `LOCAWEB_API_TOKEN` | não | Token da API de envio Locaweb (segredo; mesmo do `email-service`). Vazio = não envia e-mail (só aviso no log). |
+| `LOCAWEB_API_FROM_EMAIL` | não | Remetente, precisa estar no domínio autenticado (padrão `no-reply@envios.megaue.com.br`). |
+| `LOCAWEB_API_FROM_NAME` | não | Nome do remetente. |
+| `EMAIL_DESTINO` | não | Destinatário do aviso (padrão: `lucviery@gmail.com`). Envio via `POST https://api.smtplw.com.br/v1/messages`. |
+
+Os valores de homolog são repassados pelo responsável **por canal seguro** (cofre/gerenciador de segredos), não por este repositório.
+No Jenkins: criar credenciais do tipo *Secret text* (`cotacao-database-url`, `cotacao-api-token`) e injetá-las no deploy.
+
+## Banco
+- Aplicar `sql/001_analise.sql` antes do primeiro start de cada ambiente (`psql -f`). Cria `analise`, `analise_operacao`, `analise_ponta` no schema `cotacoes`.
+- Homolog **não tem backup automático**; produção precisa ter (as análises gravadas não são reproduzíveis).
+- Recomendado em produção: usuário de aplicação com apenas SELECT em `ativo`/`cotacao` e INSERT/SELECT nas tabelas `analise*`, em vez do dono do banco.
+
+## Pendências para produção
+- TLS (proxy reverso) na frente da API.
+- `POST /cotacoes` ainda não exige autenticação.
+- Testes de integração (`RUN_INTEGRATION=1 pytest`) gravam no banco apontado por `DATABASE_URL` — usar só contra homolog/teste.
