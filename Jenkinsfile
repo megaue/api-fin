@@ -8,7 +8,9 @@ pipeline {
     }
 
     environment {
-        IMAGE = "${params.REGISTRY}/api-fin"
+        // fallback p/ default: builds disparados sem parâmetros (ex.: 1º build após mudar o Jenkinsfile) vêm com params vazios
+        REGISTRY = "${params.REGISTRY ?: 'registry.megaue.com.br'}"
+        IMAGE = "${params.REGISTRY ?: 'registry.megaue.com.br'}/api-fin"
         TAG   = "${env.GIT_COMMIT?.take(8) ?: env.BUILD_NUMBER}"
     }
 
@@ -36,9 +38,9 @@ pipeline {
         }
 
         stage('Push') {
-            when { expression { params.BRANCH_NAME == 'main' } }
+            when { expression { (params.BRANCH_NAME ?: 'main') == 'main' } }
             steps {
-                withCredentials([usernamePassword(credentialsId: params.REGISTRY_CREDENTIALS_ID,
+                withCredentials([usernamePassword(credentialsId: (params.REGISTRY_CREDENTIALS_ID ?: 'registry-credentials'),
                                                   usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
                     sh '''
                         echo "$REG_PASS" | docker login "${REGISTRY%%/*}" -u "$REG_USER" --password-stdin
@@ -50,7 +52,7 @@ pipeline {
         }
 
         stage('Deploy') {
-            when { expression { params.BRANCH_NAME == 'main' } }
+            when { expression { (params.BRANCH_NAME ?: 'main') == 'main' } }
             steps {
                 // TODO(devops): implantar "$IMAGE:$TAG" no ambiente alvo, injetando como segredos
                 // as variáveis DATABASE_URL e API_TOKEN (ver DEPLOY.md). Nunca registrar seus valores no log.
