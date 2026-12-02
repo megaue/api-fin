@@ -91,10 +91,7 @@ Período: {_dt(req.periodo.inicio)} → {_dt(req.periodo.fim)} (Brasília) · Mo
 Recebida em: {_dt(criado_em)} · {len(req.operacoes)} operações</p>
 <table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;font-size:14px;border:1px solid #e5e7eb">
 <thead><tr>{cab}</tr></thead><tbody>{"".join(linhas)}{rodape}</tbody></table>
-<p style="margin:16px 0 0;color:#6b7280;font-size:12px">
-Valores positivos = dinheiro recebido (verde); negativos = pago (vermelho). Resultado = montagem + saída estimada.
-Percentual = resultado ÷ |montagem|.<br>
-ID: {id_} · Idempotency-Key: {escape(chave)}</p></div>"""
+</div>"""
 
 
 def montar_payload(id_, criado_em, chave, req) -> dict:
