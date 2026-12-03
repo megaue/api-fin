@@ -1,0 +1,238 @@
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Literal
+
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from psycopg import errors as pgerr
+from psycopg.rows import dict_row
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from .analises import autenticar
+
+router = APIRouter(prefix="/v1/opcoes", tags=["opcoes"], dependencies=[Depends(autenticar)])
+
+Lado = Literal["Compra", "Venda"]
+Tipo = Literal["PUT", "CALL"]
+Desfecho = Literal["Recompra", "Venda", "Vencimento", "Exercício"]
+_SERIE = r"^[A-Za-z0-9]+$"
+
+
+def _upper(v):
+    return v.upper() if isinstance(v, str) else v
+
+
+# ---------- operacao_opcao ----------
+class OperacaoOpcaoIn(BaseModel):
+    lado: Lado = "Venda"
+    data_abertura: date
+    data_desfecho: date | None = None
+    serie: str = Field(pattern=_SERIE, max_length=30)
+    tipo: Tipo
+    regime: Literal["Comum", "Day trade"] = "Comum"
+    desfecho: Desfecho | None = None
+    quantidade: Decimal = Field(gt=0)
+    premio_unitario: Decimal = Field(ge=0)
+    preco_encerramento_unitario: Decimal | None = Field(default=None, ge=0)
+    strike: Decimal | None = Field(default=None, ge=0)
+    taxas_totais: Decimal | None = Field(default=None, ge=0)
+    custo_fiscal_acoes: Decimal | None = None
+
+    _up = field_validator("serie", "tipo", mode="before")(_upper)
+
+    @model_validator(mode="after")
+    def _regras(self):
+        if (self.desfecho is None) != (self.data_desfecho is None):
+            raise ValueError("desfecho e data_desfecho devem ser informados juntos (ou ambos ausentes)")
+        if self.data_desfecho and self.data_desfecho < self.data_abertura:
+            raise ValueError("data_desfecho deve ser >= data_abertura")
+        if self.desfecho == "Recompra" and self.lado != "Venda":
+            raise ValueError("'Recompra' só vale para lado 'Venda'")
+        if self.desfecho == "Venda" and self.lado != "Compra":
+            raise ValueError("desfecho 'Venda' só vale para lado 'Compra'")
+        return self
+
+
+_COLS_OP = ("lado, data_abertura, data_desfecho, serie, tipo, regime, desfecho, quantidade, premio_unitario, "
+            "preco_encerramento_unitario, strike, taxas_totais, custo_fiscal_acoes")
+
+
+@router.post("/operacoes", status_code=201,
+             responses={409: {"description": "Operação já cadastrada (lado, data_abertura, serie, tipo, regime, quantidade)"}})
+def criar_operacao(req: OperacaoOpcaoIn, request: Request):
+    valores = [getattr(req, c.strip()) for c in _COLS_OP.split(",")]
+    marcas = ", ".join(["%s"] * len(valores))
+    try:
+        with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"INSERT INTO cotacoes.operacao_opcao ({_COLS_OP}) VALUES ({marcas}) RETURNING id", valores)
+            id_ = cur.fetchone()["id"]
+    except pgerr.UniqueViolation:
+        raise HTTPException(409, "operação já cadastrada para este lote")
+    # a leitura vem da view (resultado calculado); pode usar o pool de leitura após o commit
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM cotacoes.vw_operacao_opcao WHERE id = %s", (id_,))
+        return cur.fetchone()
+
+
+@router.get("/operacoes")
+def listar_operacoes(
+    request: Request,
+    serie: Annotated[str | None, Query(pattern=_SERIE)] = None,
+    lado: Lado | None = None,
+    tipo: Tipo | None = None,
+    desfecho: Desfecho | None = None,
+    em_aberto: bool | None = None,
+    conferencia: Literal["OK", "Em aberto", "Revisar dados"] | None = None,
+    abertura_de: date | None = None,
+    abertura_ate: date | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    where, args = [], []
+    for sql, v in (("serie = %s", serie.upper() if serie else None), ("lado = %s", lado), ("tipo = %s", tipo),
+                   ("desfecho = %s", desfecho), ("conferencia = %s", conferencia),
+                   ("data_abertura >= %s", abertura_de), ("data_abertura <= %s", abertura_ate)):
+        if v is not None:
+            where.append(sql)
+            args.append(v)
+    if em_aberto is not None:
+        where.append("desfecho IS NULL" if em_aberto else "desfecho IS NOT NULL")
+    cond = f"WHERE {' AND '.join(where)}" if where else ""
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(f"SELECT count(*) AS n FROM cotacoes.vw_operacao_opcao {cond}", args)
+        total = cur.fetchone()["n"]
+        cur.execute(
+            f"SELECT * FROM cotacoes.vw_operacao_opcao {cond} ORDER BY data_abertura DESC, id DESC LIMIT %s OFFSET %s",
+            [*args, limit, offset])
+        itens = cur.fetchall()
+    return {"total": total, "limit": limit, "offset": offset, "itens": itens}
+
+
+# ---------- estrategia_opcao ----------
+class PernaIn(BaseModel):
+    lado: Lado
+    tipo: Tipo
+    serie: str = Field(pattern=_SERIE, max_length=30)
+    strike: Decimal = Field(ge=0)
+    qtd_planejada: Decimal = Field(gt=0)
+    premio_indicativo: Decimal | None = Field(default=None, ge=0)
+    qtd_executada: Decimal | None = Field(default=None, ge=0)
+    preco_executado: Decimal | None = Field(default=None, ge=0)
+    operacao_opcao_id: int | None = None
+
+    _up = field_validator("serie", "tipo", mode="before")(_upper)
+
+
+class EstrategiaOpcaoIn(BaseModel):
+    nome: str = Field(min_length=1, max_length=200)
+    ativo_objeto: str = Field(min_length=1, max_length=20)
+    corretora: str | None = None
+    conta: str | None = None
+    situacao: str = "Em aberto"
+    data_entrada: date
+    vencimento: date
+    status_ordem: str | None = None
+    efetivo_corretora: Decimal | None = None
+    preco_medio: Decimal | None = None
+    resultado_aberto: Decimal | None = None
+    credito_alvo_unitario: Decimal | None = None
+    pop: Decimal | None = Field(default=None, ge=0, le=1)
+    observacoes: str | None = None
+    pernas: list[PernaIn] = Field(min_length=1)
+
+    _up = field_validator("ativo_objeto", mode="before")(_upper)
+
+    @model_validator(mode="after")
+    def _regras(self):
+        if self.vencimento < self.data_entrada:
+            raise ValueError("vencimento deve ser >= data_entrada")
+        chaves = [(p.lado, p.tipo, p.serie) for p in self.pernas]
+        if len(chaves) != len(set(chaves)):
+            raise ValueError("perna duplicada (lado, tipo, serie)")
+        return self
+
+
+_COLS_EST = ("nome, ativo_objeto, corretora, conta, situacao, data_entrada, vencimento, status_ordem, "
+             "efetivo_corretora, preco_medio, resultado_aberto, credito_alvo_unitario, pop, observacoes")
+_COLS_PERNA = ("lado, tipo, serie, strike, qtd_planejada, premio_indicativo, qtd_executada, preco_executado, "
+               "operacao_opcao_id")
+
+
+def _pernas_de(cur, ids: list[int]) -> dict[int, list[dict]]:
+    cur.execute(
+        "SELECT id, estrategia_id, " + _COLS_PERNA + " FROM cotacoes.estrategia_opcao_perna "
+        "WHERE estrategia_id = ANY(%s) ORDER BY estrategia_id, id", (ids,))
+    por: dict[int, list[dict]] = {}
+    for r in cur.fetchall():
+        por.setdefault(r.pop("estrategia_id"), []).append(r)
+    return por
+
+
+@router.post("/estrategias", status_code=201,
+             responses={409: {"description": "Estratégia já cadastrada (nome, ativo_objeto, data_entrada)"},
+                        422: {"description": "operacao_opcao_id inexistente ou dados inválidos"}})
+def criar_estrategia(req: EstrategiaOpcaoIn, request: Request):
+    marcas = ", ".join(["%s"] * len(_COLS_EST.split(",")))
+    marcas_p = ", ".join(["%s"] * (len(_COLS_PERNA.split(",")) + 1))
+    try:
+        with request.app.state.write_pool.connection() as conn:
+            with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    f"INSERT INTO cotacoes.estrategia_opcao ({_COLS_EST}) VALUES ({marcas}) RETURNING id",
+                    [getattr(req, c.strip()) for c in _COLS_EST.split(",")])
+                id_ = cur.fetchone()["id"]
+                for p in req.pernas:
+                    cur.execute(
+                        f"INSERT INTO cotacoes.estrategia_opcao_perna (estrategia_id, {_COLS_PERNA}) "
+                        f"VALUES ({marcas_p})",
+                        [id_, *(getattr(p, c.strip()) for c in _COLS_PERNA.split(","))])
+    except pgerr.UniqueViolation:
+        raise HTTPException(409, "estratégia já cadastrada (nome, ativo_objeto, data_entrada)")
+    except pgerr.ForeignKeyViolation:
+        raise HTTPException(422, "operacao_opcao_id inexistente")
+    except pgerr.CheckViolation as e:
+        raise HTTPException(422, f"dados violam regra do banco: {e.diag.constraint_name}")
+    return _detalhe(request, id_)
+
+
+def _detalhe(request: Request, id_: int) -> dict:
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM cotacoes.vw_estrategia_opcao WHERE id = %s", (id_,))
+        e = cur.fetchone()
+        if e is None:  # só ocorre se não houver pernas (a view usa INNER JOIN)
+            raise HTTPException(404, "estratégia não encontrada")
+        e["perna_detalhe"] = _pernas_de(cur, [id_]).get(id_, [])
+        return e
+
+
+@router.get("/estrategias")
+def listar_estrategias(
+    request: Request,
+    situacao: str | None = None,
+    ativo_objeto: str | None = None,
+    nome: str | None = None,
+    vencimento_de: date | None = None,
+    vencimento_ate: date | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    where, args = [], []
+    for sql, v in (("situacao = %s", situacao), ("ativo_objeto = %s", ativo_objeto.upper() if ativo_objeto else None),
+                   ("nome ILIKE %s", f"%{nome}%" if nome else None),
+                   ("vencimento >= %s", vencimento_de), ("vencimento <= %s", vencimento_ate)):
+        if v is not None:
+            where.append(sql)
+            args.append(v)
+    cond = f"WHERE {' AND '.join(where)}" if where else ""
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(f"SELECT count(*) AS n FROM cotacoes.vw_estrategia_opcao {cond}", args)
+        total = cur.fetchone()["n"]
+        cur.execute(
+            f"SELECT * FROM cotacoes.vw_estrategia_opcao {cond} ORDER BY vencimento, id LIMIT %s OFFSET %s",
+            [*args, limit, offset])
+        itens = cur.fetchall()
+        pernas = _pernas_de(cur, [i["id"] for i in itens]) if itens else {}
+        for i in itens:
+            i["perna_detalhe"] = pernas.get(i["id"], [])
+    return {"total": total, "limit": limit, "offset": offset, "itens": itens}

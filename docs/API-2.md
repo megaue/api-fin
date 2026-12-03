@@ -229,6 +229,57 @@ curl -i -X POST "$BASE_URL/v1/monitoramento-opcoes/analises" \
 
 ---
 
+## 4. Operações e estratégias de opções (`/v1/opcoes`)
+
+Todos os endpoints exigem `Authorization: Bearer <token>`. Os valores calculados
+(`resultado_tributavel`, `conferencia`, crédito, risco, equilíbrios) vêm das views
+`vw_operacao_opcao` e `vw_estrategia_opcao`; nunca são enviados nem gravados.
+
+| Método | Caminho | Resposta |
+|---|---|---|
+| `POST` | `/v1/opcoes/operacoes` | `201` linha da view; `409` lote já cadastrado; `422` validação |
+| `GET` | `/v1/opcoes/operacoes` | `{total, limit, offset, itens[]}` |
+| `POST` | `/v1/opcoes/estrategias` | `201` estratégia + `perna_detalhe[]`; `409` duplicada; `422` validação / `operacao_opcao_id` inexistente |
+| `GET` | `/v1/opcoes/estrategias` | `{total, limit, offset, itens[]}` (cada item com `perna_detalhe[]`) |
+
+**POST operacoes** — obrigatórios: `data_abertura`, `serie`, `tipo` (`PUT`/`CALL`), `quantidade` (>0),
+`premio_unitario`. Opcionais: `lado` (`Venda` padrão / `Compra`), `regime` (`Comum` padrão / `Day trade`),
+`desfecho` (`Recompra`, `Venda`, `Vencimento`, `Exercício`) e `data_desfecho` (sempre juntos),
+`preco_encerramento_unitario`, `strike`, `taxas_totais`, `custo_fiscal_acoes`.
+`Recompra` só para `Venda`; `Venda` só para `Compra`. Unicidade: `lado + data_abertura + serie + tipo + regime + quantidade`.
+
+**GET operacoes** — filtros: `serie`, `lado`, `tipo`, `desfecho`, `em_aberto`, `conferencia`
+(`OK`/`Em aberto`/`Revisar dados`), `abertura_de`, `abertura_ate`, `limit` (1–1000, padrão 100), `offset`.
+
+**POST estrategias** — `nome`, `ativo_objeto`, `data_entrada`, `vencimento` e `pernas[]` (mín. 1) obrigatórios;
+perna: `lado`, `tipo`, `serie`, `strike`, `qtd_planejada` (+ `premio_indicativo`, `qtd_executada`,
+`preco_executado`, `operacao_opcao_id`). Opcionais: `corretora`, `conta`, `situacao`, `status_ordem`,
+`efetivo_corretora`, `preco_medio`, `resultado_aberto`, `credito_alvo_unitario`, `pop` (0–1), `observacoes`.
+Estratégia e pernas são gravadas na mesma transação.
+
+**GET estrategias** — filtros: `situacao`, `ativo_objeto`, `nome` (contém), `vencimento_de`, `vencimento_ate`,
+`limit` (1–500), `offset`.
+
+### Exemplos curl
+
+```bash
+BASE=https://api-fin-homolog.megaue.com.br
+# cadastrar operação
+curl -X POST $BASE/v1/opcoes/operacoes -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"data_abertura":"2026-12-01","serie":"VALEA601","tipo":"CALL","quantidade":100,"premio_unitario":2.11}'
+# listar operações em aberto
+curl "$BASE/v1/opcoes/operacoes?em_aberto=true&limit=50" -H "Authorization: Bearer $API_TOKEN"
+# cadastrar estratégia
+curl -X POST $BASE/v1/opcoes/estrategias -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"nome":"Trava de baixa VALE3","ativo_objeto":"VALE3","data_entrada":"2026-12-01","vencimento":"2027-01-15",
+       "pernas":[{"lado":"Venda","tipo":"CALL","serie":"VALEA601","strike":58.39,"qtd_planejada":100,"premio_indicativo":2.11},
+                 {"lado":"Compra","tipo":"CALL","serie":"VALEA598","strike":59.89,"qtd_planejada":100,"premio_indicativo":1.52}]}'
+# listar estratégias em aberto
+curl "$BASE/v1/opcoes/estrategias?situacao=Em%20aberto" -H "Authorization: Bearer $API_TOKEN"
+```
+
+---
+
 ## Limites e observações
 
 - Máximos: 200 códigos por consulta; janela de 31 dias em `/cotacoes`.

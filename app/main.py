@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 from psycopg_pool import ConnectionPool
 
 from .analises import router as analises_router
+from .opcoes import router as opcoes_router
 from .config import settings
 from .schemas import CotacaoRequest, CotacaoResponse
 from .service import consultar, resolver_periodo
@@ -42,6 +43,7 @@ _log_notif.propagate = False
 
 app = FastAPI(title="API de Cotações", version="1.1.0", lifespan=lifespan)
 app.include_router(analises_router)
+app.include_router(opcoes_router)
 
 
 @app.get("/health")
