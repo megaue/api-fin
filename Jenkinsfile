@@ -9,6 +9,7 @@ pipeline {
         REGISTRY = 'registry.megaue.com.br'
         IMAGE = 'registry.megaue.com.br/api-fin'
         TAG   = "${env.GIT_COMMIT?.take(8) ?: env.BUILD_NUMBER}"
+        DOCKER_CONFIG = "${env.WORKSPACE}/.docker"   // login isolado deste build (não toca no login global do jenkins)
     }
 
     options {
@@ -59,6 +60,6 @@ pipeline {
     }
 
     post {
-        always { sh 'docker logout "${REGISTRY%%/*}" || true' }
+        always { sh 'rm -rf "$DOCKER_CONFIG"' }       // substitui o docker logout
     }
 }
