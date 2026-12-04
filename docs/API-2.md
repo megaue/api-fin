@@ -367,6 +367,40 @@ curl "$BASE/v1/opcoes/estrategias?situacao=Em%20aberto" -H "Authorization: Beare
 
 ---
 
+### 4.1 `POST /v1/opcoes/operacoes/{id}/encerramento`
+
+Registra um encerramento **já executado na corretora**. Localiza o lote por `id` em `cotacoes.operacao_opcao`.
+Exige `Authorization: Bearer` e o header `Idempotency-Key`. **Requer `sql/006_encerramento_opcao.sql`** (colunas `sequencia`,
+`lote_origem_id`, nova chave única e tabela de idempotência).
+
+| Campo | Regra |
+|---|---|
+| `desfecho` | `Recompra` (lote `Venda`), `Venda` (lote `Compra`), `Vencimento`, `Exercício` |
+| `data_desfecho` | obrigatória, >= `data_abertura` |
+| `quantidade` | opcional; ausente ou igual ao saldo = total; menor = parcial; maior = 422 |
+| `preco_encerramento_unitario` | obrigatório em Recompra/Venda; proibido em Vencimento/Exercício |
+| `taxas_totais` | **total**: custos do lote (abertura + encerramento); `0` se confirmado sem taxa |
+| `taxas_encerramento` / `taxas_abertura` | forma alternativa (obrigatória no **parcial**): encerramento somado à abertura (a informada ou a já gravada; se não houver nenhuma, 422) |
+| `strike` | obrigatório no Exercício (strike efetivo) |
+| `custo_fiscal_acoes` | obrigatório quando o exercício vende ações (CALL vendida, PUT comprada) |
+
+Informe exatamente um entre `taxas_totais` e `taxas_encerramento`.
+
+**Total:** atualiza o próprio lote, preservando `data_abertura`, `serie`, `lado`, `regime`, `quantidade`, `premio_unitario`.
+
+**Parcial (uma transação):** reduz `quantidade` do lote aberto e cria um lote encerrado (`lote_origem_id` = original, `sequencia`
+própria, mesmos dados de entrada). Taxas de abertura rateadas por quantidade (a soma é exata); as de encerramento ficam na parte encerrada.
+
+**Idempotência:** mesma chave + mesmo conteúdo = `200` com `repetida: true` (nada regravado); mesma chave com conteúdo
+diferente = `409`. Lote já encerrado = `409`; inexistente = `404`.
+
+**Estratégia:** o resultado vai no lote vinculado (`estrategia_opcao_perna.operacao_opcao_id`). `situacao` só vira `Encerrada`
+quando **todas** as pernas têm lote vinculado já encerrado; `qtd_executada`/`preco_executado` das pernas não mudam.
+
+**Resposta:** linha de `vw_operacao_opcao` do lote encerrado (no parcial, o novo lote) com `resultado_tributavel`,
+`conferencia`, `custo_aquisicao_acoes`, mais `saldo_aberto` (linha do lote remanescente ou `null`), `estrategias` e `repetida`.
+Exemplo: 700 ITSAL150 vendidas a 0,12 e recompradas a 0,03 com `taxas_totais: 0` → `resultado_tributavel = 63.00`.
+
 ## Limites e observações
 
 - Máximos: 200 códigos por consulta; janela de 31 dias em `/cotacoes`.
