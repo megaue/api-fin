@@ -62,7 +62,30 @@ Consulta cotações por código de ativo. Sem autenticação (restrinja por rede
       "ultimo_negocio_em": "2026-12-02T17:09:46-03:00",
       "ultimo": 41.86,
       "negocios": 41316,
-      "book": null
+      "book": { "coletado_em": "2026-12-02T17:09:48.128-03:00", "oferta_compra": 41.85, "oferta_venda": 41.86,
+                "volume_oferta_compra": 12500, "volume_oferta_venda": 8300 },
+      "delta": null, "gama": null, "theta": null, "vega": null, "rho": null,
+      "vi_bid": null, "vi_ask": null, "vi_vh": null,
+      "strike": null, "vencimento": null, "dias_uteis_vencimento": null, "dias_corridos_vencimento": null,
+      "lote_padrao": null, "contratos_abertos": null,
+      "valor_intrinseco": null, "valor_extrinseco": null, "black_scholes": null
+    },
+    {
+      "codigo": "CMIGL122",
+      "pregao": "2026-12-04",
+      "intervalo_em": "2026-12-04T13:00:00-03:00",
+      "arquivo_salvo_em": "2026-12-04T12:59:41.701-03:00",
+      "ultimo_negocio_em": "2026-12-04T11:31:39-03:00",
+      "ultimo": 0.02,
+      "negocios": 4,
+      "book": { "coletado_em": "2026-12-04T12:59:41.701-03:00", "oferta_compra": 0.02, "oferta_venda": 0.03,
+                "volume_oferta_compra": 100000, "volume_oferta_venda": 83900 },
+      "delta": 0.18387708052656482, "gama": 0.3404781340819214, "theta": -0.011461882404797584,
+      "vega": 0.5948826006981037, "rho": 0.07893130501513257,
+      "vi_bid": 0.23395538330078125, "vi_ask": 0.260009765625, "vi_vh": 0.6701159791549732,
+      "strike": 12.05, "vencimento": "2026-12-18", "dias_uteis_vencimento": 11, "dias_corridos_vencimento": 15,
+      "lote_padrao": 100, "contratos_abertos": 508700,
+      "valor_intrinseco": 0.0, "valor_extrinseco": 0.02, "black_scholes": 0.07587072793198257
     }
   ],
   "sem_cotacao": ["XXXX1"],
@@ -84,7 +107,50 @@ Consulta cotações por código de ativo. Sem autenticação (restrinja por rede
     - `sem_negocio_recente`: coleta em dia, mas o último negócio tem mais de 30 min (`LIQUIDEZ_LIMITE_MINUTOS`) → opção sem negócios.
     - `negociando`: coleta em dia e negócio dentro do limite.
   - Códigos inexistentes aparecem só em `sem_cotacao`.
-- `book` é reservado (hoje sempre `null`).
+
+#### Campos de cada item de `cotacoes`
+
+**Horários — qual é qual**
+
+| Campo | Significado |
+|---|---|
+| `ultimo_negocio_em` | horário do último **negócio** (preço `ultimo`). Não é o horário do book. |
+| `arquivo_salvo_em` | horário da **coleta** desta linha. |
+| `book.coletado_em` | horário da **coleta do book** (mesmo valor de `arquivo_salvo_em`; repetido para ficar explícito). |
+| `intervalo_em` | início/fim do intervalo de 10 min em que a linha foi agrupada. |
+
+**`book`** (objeto sempre presente; campos `null` quando a coleta não trouxe o book — ex.: coleta sem book)
+
+| Campo | Tipo | Unidade |
+|---|---|---|
+| `oferta_compra` (bid) / `oferta_venda` (ask) | número | R$ por unidade |
+| `volume_oferta_compra` / `volume_oferta_venda` | inteiro | **unidades** do ativo (opção: múltiplo de `lote_padrao`, não número de lotes) |
+
+**Gregas e volatilidade** (só opções; `null` para ações)
+
+| Campo | Unidade |
+|---|---|
+| `delta`, `gama` | adimensionais (gama = variação do delta por R$ 1 no objeto) |
+| `theta` | R$ por opção **por dia** (negativo = perde valor) |
+| `vega` | R$ por opção para +1 ponto de volatilidade |
+| `rho` | R$ por opção para +1 ponto de juros |
+| `vi_bid`, `vi_ask` | volatilidade implícita **em fração anual** (`0.26` = 26%) |
+| `vi_vh` | relação entre a vol. implícita e a histórica, em fração |
+
+**Dados da série** (só opções; `null` para ações)
+
+| Campo | Unidade |
+|---|---|
+| `strike` | R$ (do cadastro do ativo) |
+| `vencimento` | data `AAAA-MM-DD` (do cadastro do ativo) |
+| `dias_uteis_vencimento`, `dias_corridos_vencimento` | dias, contados na coleta |
+| `lote_padrao` | unidades por lote |
+| `contratos_abertos` | posições em aberto, em unidades |
+| `valor_intrinseco`, `valor_extrinseco`, `black_scholes` | R$ por unidade |
+
+Regra de ausentes: campo sem valor na coleta é `null`; **`0` é valor real** e é preservado (ex.: `valor_intrinseco: 0.0` em opção fora do dinheiro).
+
+> As unidades de `theta`, `vega`, `rho`, `vi_*` e `vi_vh` foram inferidas dos valores gravados (ex.: `vi_ask` 0.26 ↔ 26% a.a.); confirmar com o responsável pela coleta antes de depender delas em cálculo financeiro.
 
 ### Erros
 

@@ -52,15 +52,45 @@ class PeriodoResponse(BaseModel):
     fim: str
 
 
+class Book(BaseModel):
+    """Melhor oferta de cada lado no momento da coleta. Campo ausente na coleta = null (zero é valor real)."""
+    coletado_em: str = Field(description="Horário da coleta do book (= arquivo_salvo_em), ISO-8601 -03:00")
+    oferta_compra: float | None = Field(None, description="Melhor preço de compra (bid), em R$ por unidade")
+    oferta_venda: float | None = Field(None, description="Melhor preço de venda (ask), em R$ por unidade")
+    volume_oferta_compra: int | None = Field(
+        None, description="Quantidade no bid, em unidades do ativo (opção: múltiplo de lote_padrao)")
+    volume_oferta_venda: int | None = Field(
+        None, description="Quantidade no ask, em unidades do ativo (opção: múltiplo de lote_padrao)")
+
+
 class Cotacao(BaseModel):
     codigo: str
     pregao: str | None
     intervalo_em: str
-    arquivo_salvo_em: str
-    ultimo_negocio_em: str
+    arquivo_salvo_em: str = Field(description="Horário da coleta/gravação desta linha (também é o do book)")
+    ultimo_negocio_em: str = Field(description="Horário do último NEGÓCIO (não é o horário do book)")
     ultimo: float
     negocios: int | None
-    book: None = None
+    book: Book
+    # gregas e volatilidade (null quando a coleta não trouxe; só opções)
+    delta: float | None = Field(None, description="Variação do preço da opção por R$ 1 no objeto")
+    gama: float | None = Field(None, description="Variação do delta por R$ 1 no objeto")
+    theta: float | None = Field(None, description="Variação do preço em R$ por opção por dia (negativo = perde valor)")
+    vega: float | None = Field(None, description="Variação do preço em R$ por opção para +1 ponto de volatilidade")
+    rho: float | None = Field(None, description="Variação do preço em R$ por opção para +1 ponto de juros")
+    vi_bid: float | None = Field(None, description="Volatilidade implícita do bid, fração anual (0.31 = 31%)")
+    vi_ask: float | None = Field(None, description="Volatilidade implícita do ask, fração anual (0.34 = 34%)")
+    vi_vh: float | None = Field(None, description="Volatilidade implícita vs. volatilidade histórica, fração")
+    # dados da série (strike/vencimento vêm do cadastro do ativo)
+    strike: float | None = None
+    vencimento: str | None = Field(None, description="Data de vencimento, AAAA-MM-DD")
+    dias_uteis_vencimento: int | None = None
+    dias_corridos_vencimento: int | None = None
+    lote_padrao: int | None = Field(None, description="Unidades por lote padrão")
+    contratos_abertos: int | None = Field(None, description="Posições em aberto, em unidades do ativo")
+    valor_intrinseco: float | None = Field(None, description="R$ por unidade; 0 é valor real (OTM)")
+    valor_extrinseco: float | None = Field(None, description="R$ por unidade")
+    black_scholes: float | None = Field(None, description="Preço teórico Black-Scholes, R$ por unidade")
 
 
 class Liquidez(BaseModel):

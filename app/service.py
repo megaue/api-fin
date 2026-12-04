@@ -13,7 +13,11 @@ SQL_ATIVOS = "SELECT id, codigo, nome FROM cotacoes.ativo WHERE codigo = ANY(%s)
 SQL_OBJETOS = "SELECT id, codigo FROM cotacoes.ativo WHERE codigo = ANY(%s)"
 SQL_COTACOES = """
 SELECT a.codigo, c.pregao, c.intervalo_em, c.arquivo_salvo_em,
-       c.ultimo_negocio_em, c.ultimo, c.negocios
+       c.ultimo_negocio_em, c.ultimo, c.negocios,
+       c.oferta_compra, c.oferta_venda, c.volume_oferta_compra, c.volume_oferta_venda,
+       c.delta, c.gama, c.theta, c.vega, c.rho, c.vi_bid, c.vi_ask, c.vi_vh,
+       a.strike, a.vencimento, c.dias_uteis_vencimento, c.dias_corridos_vencimento,
+       c.lote_padrao, c.contratos_abertos, c.valor_intrinseco, c.valor_extrinseco, c.black_scholes
 FROM cotacoes.cotacao c
 JOIN cotacoes.ativo a ON a.id = c.ativo_id
 WHERE c.ativo_id = ANY(%s) AND c.intervalo_em >= %s AND c.intervalo_em <= %s
@@ -41,6 +45,11 @@ def situacao_liquidez(ultimo_negocio, ultima_coleta, coleta_geral, limite_neg, a
     if ultimo_negocio is None or (coleta_geral - ultimo_negocio) > timedelta(minutes=limite_neg):
         return "sem_negocio_recente"
     return "negociando"
+
+
+def _f(v):
+    """Decimal -> float preservando zero; ausente -> None."""
+    return None if v is None else float(v)
 
 
 def ativo_objeto(nome: str | None) -> str | None:
@@ -108,9 +117,20 @@ def consultar(conn, req: CotacaoRequest, inicio: datetime, fim: datetime) -> dic
                 "ultimo_negocio_em": iso(ultimo_neg),
                 "ultimo": float(ultimo),
                 "negocios": negocios,
-                "book": None,
+                "book": {
+                    "coletado_em": iso(salvo, ms=True),
+                    "oferta_compra": _f(r[7]), "oferta_venda": _f(r[8]),
+                    "volume_oferta_compra": r[9], "volume_oferta_venda": r[10],
+                },
+                "delta": _f(r[11]), "gama": _f(r[12]), "theta": _f(r[13]), "vega": _f(r[14]),
+                "rho": _f(r[15]), "vi_bid": _f(r[16]), "vi_ask": _f(r[17]), "vi_vh": _f(r[18]),
+                "strike": _f(r[19]), "vencimento": r[20].isoformat() if r[20] else None,
+                "dias_uteis_vencimento": r[21], "dias_corridos_vencimento": r[22],
+                "lote_padrao": r[23], "contratos_abertos": r[24],
+                "valor_intrinseco": _f(r[25]), "valor_extrinseco": _f(r[26]), "black_scholes": _f(r[27]),
             }
-            for codigo, pregao, intervalo, salvo, ultimo_neg, ultimo, negocios in rows
+            for r in rows
+            for codigo, pregao, intervalo, salvo, ultimo_neg, ultimo, negocios in [r[:7]]
         ],
         "sem_cotacao": [c for c in req.codigos if c not in com_cotacao],
         "ultima_coleta_geral_em": iso(coleta_geral, ms=True) if coleta_geral else None,

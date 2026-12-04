@@ -44,3 +44,11 @@ def test_situacao_liquidez():
     assert f(g - 5 * m, g - 40 * m) == "coleta_parada"  # coleta atrasada vs ingestão geral
     assert f(None, None) == "coleta_parada"
     assert f(None, g) == "sem_negocio_recente"
+
+
+def test_f_preserva_zero_e_ausente():
+    from decimal import Decimal
+    from app.service import _f
+    assert _f(Decimal("0")) == 0.0 and _f(Decimal("0")) is not None
+    assert _f(None) is None
+    assert _f(Decimal("0.02")) == 0.02

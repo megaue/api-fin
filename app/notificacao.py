@@ -54,7 +54,7 @@ def _td(txt, cor=None, bold=False, align="right") -> str:
         est += f"color:{cor};"
     if bold:
         est += "font-weight:bold;"
-    return f'<td style="{est}">{txt}</td>'
+    return f'<td style="{est}">{txt}</td>\n'
 
 
 def _comentario_html(txt) -> str:
@@ -100,19 +100,19 @@ def montar_html(id_, criado_em, chave, req) -> str:
         tickers = " · ".join(escape(p.codigo) for p in op.pontas)
         rotulo = (f'{escape(op.id_operacao)}<br><span style="font-weight:normal;font-size:12px;'
                   f'color:{CINZA}">{tickers}</span>')
-        linhas.append("<tr>" + _td(rotulo, align="left", bold=True)
+        linhas.append("<tr>\n" + _td(rotulo, align="left", bold=True)
                       + _td(_num(op.fluxo_montagem), _cor(op.fluxo_montagem))
                       + _td(_num(op.fluxo_saida_estimado), _cor(op.fluxo_saida_estimado))
                       + _td(_num(op.resultado_bruto_estimado), _cor(op.resultado_bruto_estimado), True)
                       + _td(_pct_txt(pct), _cor(pct), True)
-                      + _td(badge, align="left") + "</tr>")
+                      + _td(badge, align="left") + "</tr>\n")
     pct_tot = (tot_res / tot_base * 100) if tot_base else None
-    rodape = ('<tr style="background:#f3f4f6">' + _td("Total (somente estimativas)", align="left", bold=True)
+    rodape = ('<tr style="background:#f3f4f6">\n' + _td("Total (somente estimativas)", align="left", bold=True)
               + _td(_num(tot_mont), _cor(tot_mont), True) + _td(_num(tot_saida), _cor(tot_saida), True)
               + _td(_num(tot_res), _cor(tot_res), True) + _td(_pct_txt(pct_tot), _cor(pct_tot), True)
-              + _td("", align="left") + "</tr>")
+              + _td("", align="left") + "</tr>\n")
     th = "padding:10px 12px;background:#111827;color:#fff;font-size:12px;text-transform:uppercase;"
-    cab = "".join(f'<th style="{th}text-align:{al}">{t}</th>' for t, al in [
+    cab = "".join(f'<th style="{th}text-align:{al}">{t}</th>\n' for t, al in [
         ("Operação", "left"), ("Montagem", "right"), ("Saída estimada", "right"),
         ("Resultado", "right"), ("% s/ montagem", "right"), ("Status", "left")])
     return f"""<div style="font-family:Arial,Helvetica,sans-serif;color:#111827;max-width:820px">
