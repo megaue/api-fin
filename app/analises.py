@@ -123,6 +123,7 @@ class AnaliseRequest(BaseModel):
 class AnaliseResponse(BaseModel):
     id_analise: uuid.UUID
     criado_em: datetime
+    duplicada: bool = False
 
 
 # ---------- idempotência ----------
@@ -145,29 +146,54 @@ def hash_conteudo(req: AnaliseRequest) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def hash_dados(req: AnaliseRequest) -> str:
+    """Hash só do que define 'análise nova': operações, quantidades, preços de saída e
+    horários dos preços. Ignora periodo, moeda, comentario_analise, fonte e Idempotency-Key."""
+    ops = []
+    for op in sorted(req.operacoes, key=lambda o: o.id_operacao):
+        pontas = sorted(op.pontas, key=lambda p: (p.codigo, p.lado_saida))
+        ops.append({
+            "id": op.id_operacao, "status": op.status, "montagem": op.fluxo_montagem,
+            "pontas": [{"c": p.codigo, "l": p.lado_saida, "q": p.quantidade,
+                        "p": p.preco_saida_unitario, "em": p.preco_saida_em} for p in pontas],
+        })
+    raw = json.dumps(_canonico(ops), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 # ---------- persistência ----------
-def gravar(conn, chave: str, req: AnaliseRequest) -> tuple[bool, uuid.UUID, datetime, str]:
-    """Retorna (criado, id_analise, criado_em, hash_existente)."""
+def gravar(conn, chave: str, req: AnaliseRequest) -> tuple[str, uuid.UUID, datetime, str]:
+    """Retorna (estado, id_analise, criado_em, hash_conteudo_existente);
+    estado: 'criada' | 'replay' (mesma chave) | 'duplicada' (dados iguais aos da última análise)."""
     h = hash_conteudo(req)
+    hd = hash_dados(req)
     novo_id = uuid.uuid4()
     with conn.transaction(), conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('cotacoes.analise'))")
+        cur.execute(
+            "SELECT id_analise, criado_em, hash_conteudo FROM cotacoes.analise WHERE idempotency_key = %s",
+            (chave,),
+        )
+        row = cur.fetchone()
+        if row:
+            return "replay", row[0], row[1], row[2]
+        cur.execute(
+            "SELECT id_analise, criado_em, hash_dados, hash_conteudo FROM cotacoes.analise "
+            "ORDER BY criado_em DESC LIMIT 1"
+        )
+        ultima = cur.fetchone()
+        if ultima and ultima[2] == hd:
+            return "duplicada", ultima[0], ultima[1], ultima[3]
         cur.execute(
             """INSERT INTO cotacoes.analise
-                   (id_analise, idempotency_key, hash_conteudo, periodo_inicio, periodo_fim, moeda, comentario_analise)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)
-               ON CONFLICT (idempotency_key) DO NOTHING
+                   (id_analise, idempotency_key, hash_conteudo, hash_dados, periodo_inicio, periodo_fim,
+                    moeda, comentario_analise)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                RETURNING criado_em""",
-            (novo_id, chave, h, req.periodo.inicio, req.periodo.fim, req.moeda,
+            (novo_id, chave, h, hd, req.periodo.inicio, req.periodo.fim, req.moeda,
              req.comentario_analise),
         )
         row = cur.fetchone()
-        if row is None:
-            cur.execute(
-                "SELECT id_analise, criado_em, hash_conteudo FROM cotacoes.analise WHERE idempotency_key = %s",
-                (chave,),
-            )
-            id_, criado_em, h_existente = cur.fetchone()
-            return False, id_, criado_em, h_existente
 
         for op in req.operacoes:
             cur.execute(
@@ -187,7 +213,7 @@ def gravar(conn, chave: str, req: AnaliseRequest) -> tuple[bool, uuid.UUID, date
                     (novo_id, op.id_operacao, i, p.codigo, p.lado_saida, p.quantidade,
                      p.preco_saida_unitario, p.fonte_preco_saida, p.preco_saida_em),
                 )
-        return True, novo_id, row[0], h
+        return "criada", novo_id, row[0], h
 
 
 @router.post(
@@ -195,7 +221,7 @@ def gravar(conn, chave: str, req: AnaliseRequest) -> tuple[bool, uuid.UUID, date
     response_model=AnaliseResponse,
     status_code=201,
     dependencies=[Depends(autenticar)],
-    responses={200: {"model": AnaliseResponse, "description": "Reenvio idempotente"},
+    responses={200: {"model": AnaliseResponse, "description": "Reenvio idempotente ou duplicada=true (dados iguais à última análise)"},
                409: {"description": "Idempotency-Key já usada com conteúdo diferente"}},
 )
 def criar_analise(
@@ -206,11 +232,15 @@ def criar_analise(
     idempotency_key: Annotated[str, Header(min_length=1, max_length=200)],
 ):
     with request.app.state.write_pool.connection() as conn:
-        criado, id_, criado_em, h = gravar(conn, idempotency_key, req)
-    if not criado:
+        estado, id_, criado_em, h = gravar(conn, idempotency_key, req)
+    if estado == "replay":
         if h != hash_conteudo(req):
             raise HTTPException(409, "Idempotency-Key já utilizada com conteúdo diferente")
         response.status_code = 200
+    elif estado == "duplicada":
+        # dados iguais aos da última análise: nada gravado, nenhum e-mail; devolve a anterior
+        response.status_code = 200
+        return AnaliseResponse(id_analise=id_, criado_em=criado_em, duplicada=True)
     else:
         # só em análise nova (reenvio idempotente não reenvia e-mail); falha de e-mail não afeta a resposta
         tarefas.add_task(notificar_analise, id_, criado_em, idempotency_key, req)

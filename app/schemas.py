@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -62,7 +63,16 @@ class Cotacao(BaseModel):
     book: None = None
 
 
+class Liquidez(BaseModel):
+    codigo: str
+    ultimo_negocio_em: str | None
+    ultima_coleta_em: str | None
+    situacao: Literal["negociando", "sem_negocio_recente", "coleta_parada"]
+
+
 class CotacaoResponse(BaseModel):
     periodo: PeriodoResponse
     cotacoes: list[Cotacao]
     sem_cotacao: list[str]
+    ultima_coleta_geral_em: str | None = None
+    liquidez: list[Liquidez] = []

@@ -2,7 +2,9 @@ import pytest
 from pydantic import ValidationError
 
 from app.schemas import CotacaoRequest
-from app.service import ativo_objeto
+from datetime import datetime, timedelta, timezone
+
+from app.service import ativo_objeto, situacao_liquidez
 
 
 def test_ativo_objeto():
@@ -31,3 +33,14 @@ def test_codigos_normalizados_sem_duplicata():
 def test_periodo_invalido(periodo):
     with pytest.raises(ValidationError):
         req(periodo)
+
+
+def test_situacao_liquidez():
+    g = datetime(2026, 12, 4, 14, 20, tzinfo=timezone.utc)
+    m = timedelta(minutes=1)
+    f = lambda neg, col: situacao_liquidez(neg, col, g, 30, 15)
+    assert f(g - 5 * m, g) == "negociando"
+    assert f(g - 90 * m, g) == "sem_negocio_recente"   # coleta em dia, sem negócio
+    assert f(g - 5 * m, g - 40 * m) == "coleta_parada"  # coleta atrasada vs ingestão geral
+    assert f(None, None) == "coleta_parada"
+    assert f(None, g) == "sem_negocio_recente"

@@ -2,6 +2,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from .config import settings
 from .schemas import CotacaoRequest
 
 TZ = ZoneInfo("America/Sao_Paulo")
@@ -18,6 +19,28 @@ JOIN cotacoes.ativo a ON a.id = c.ativo_id
 WHERE c.ativo_id = ANY(%s) AND c.intervalo_em >= %s AND c.intervalo_em <= %s
 ORDER BY c.intervalo_em, a.codigo
 """
+
+# resumo por ativo, independente da janela pedida
+SQL_LIQUIDEZ = """
+SELECT ativo_id, MAX(ultimo_negocio_em), MAX(arquivo_salvo_em)
+FROM cotacoes.cotacao WHERE ativo_id = ANY(%s) GROUP BY ativo_id
+"""
+# última ingestão de qualquer ativo (pelo índice de pregao, sem varrer a tabela toda)
+SQL_COLETA_GERAL = """
+SELECT MAX(arquivo_salvo_em) FROM cotacoes.cotacao
+WHERE pregao = (SELECT MAX(pregao) FROM cotacoes.cotacao)
+"""
+
+
+def situacao_liquidez(ultimo_negocio, ultima_coleta, coleta_geral, limite_neg, atraso_max) -> str:
+    """coleta_parada: a coleta do código está atrás da ingestão geral (problema de coleta).
+    sem_negocio_recente: coleta em dia, mas o último negócio é antigo (opção sem negócios).
+    Referência de tempo = última ingestão geral, para não acusar nada fora do pregão."""
+    if ultima_coleta is None or (coleta_geral - ultima_coleta) > timedelta(minutes=atraso_max):
+        return "coleta_parada"
+    if ultimo_negocio is None or (coleta_geral - ultimo_negocio) > timedelta(minutes=limite_neg):
+        return "sem_negocio_recente"
+    return "negociando"
 
 
 def ativo_objeto(nome: str | None) -> str | None:
@@ -54,6 +77,25 @@ def consultar(conn, req: CotacaoRequest, inicio: datetime, fim: datetime) -> dic
             cur.execute(SQL_COTACOES, (list(ids.values()), inicio, fim))
             rows = cur.fetchall()
 
+        resumo = {}
+        coleta_geral = None
+        if pedidos:
+            cur.execute(SQL_LIQUIDEZ, ([i for i, _, _ in pedidos],))
+            resumo = {a: (n, c) for a, n, c in cur.fetchall()}
+            cur.execute(SQL_COLETA_GERAL)
+            coleta_geral = cur.fetchone()[0]
+
+    liquidez = []
+    for id_, codigo, _ in sorted(pedidos, key=lambda p: req.codigos.index(p[1])):
+        neg, col = resumo.get(id_, (None, None))
+        liquidez.append({
+            "codigo": codigo,
+            "ultimo_negocio_em": iso(neg) if neg else None,
+            "ultima_coleta_em": iso(col, ms=True) if col else None,
+            "situacao": situacao_liquidez(neg, col, coleta_geral, settings.liquidez_limite_minutos,
+                                          settings.coleta_atraso_max_minutos),
+        })
+
     com_cotacao = {r[0] for r in rows}
     return {
         "periodo": {"inicio": iso(inicio), "fim": iso(fim)},
@@ -71,4 +113,6 @@ def consultar(conn, req: CotacaoRequest, inicio: datetime, fim: datetime) -> dic
             for codigo, pregao, intervalo, salvo, ultimo_neg, ultimo, negocios in rows
         ],
         "sem_cotacao": [c for c in req.codigos if c not in com_cotacao],
+        "ultima_coleta_geral_em": iso(coleta_geral, ms=True) if coleta_geral else None,
+        "liquidez": liquidez,
     }

@@ -5,7 +5,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.analises import AnaliseRequest, hash_conteudo
+from app.analises import AnaliseRequest, hash_conteudo, hash_dados
 from app.config import settings
 from app.main import app
 
@@ -162,7 +162,7 @@ def test_email_montado_e_envio_nao_quebra(monkeypatch):
 def test_comentario_no_email_abaixo_da_tabela():
     from datetime import datetime, timezone
     from app import notificacao
-    from app.analises import AnaliseRequest, hash_conteudo
+    from app.analises import AnaliseRequest, hash_conteudo, hash_dados
 
     base = {
         "periodo": {"inicio": "2026-12-02T10:00:00-03:00", "fim": "2026-12-02T17:10:00-03:00"},
@@ -180,3 +180,41 @@ def test_comentario_no_email_abaixo_da_tabela():
     assert sem.comentario_analise is None
     assert "Comentário da análise" not in notificacao.montar_html("id", datetime.now(timezone.utc), "k", sem)
     assert hash_conteudo(com) != hash_conteudo(sem)
+
+
+# ---- duplicidade por conteúdo (hash_dados) ----
+def test_hash_dados_ignora_periodo_comentario_fonte():
+    a = AnaliseRequest(**BODY)
+    b = copy.deepcopy(BODY)
+    b["periodo"]["fim"] = "2026-12-02T18:10:00-03:00"
+    b["comentario_analise"] = "outro texto"
+    b["operacoes"][0]["pontas"][0]["fonte_preco_saida"] = "outra_fonte"
+    assert hash_dados(AnaliseRequest(**b)) == hash_dados(a)
+    assert hash_conteudo(AnaliseRequest(**b)) != hash_conteudo(a)
+
+
+def test_hash_dados_muda_com_preco_ou_horario():
+    a = hash_dados(AnaliseRequest(**BODY))
+    p = copy.deepcopy(BODY)
+    p["operacoes"][0]["pontas"][0]["preco_saida_unitario"] = 0.81
+    p["operacoes"][0]["fluxo_saida_estimado"] = -162.00
+    p["operacoes"][0]["resultado_bruto_estimado"] = 18.00
+    assert hash_dados(AnaliseRequest(**p)) != a
+    t = copy.deepcopy(BODY)
+    t["operacoes"][0]["pontas"][0]["preco_saida_em"] = "2026-12-02T17:06:00-03:00"
+    assert hash_dados(AnaliseRequest(**t)) != a
+
+
+@pytest.mark.integration
+def test_duplicada_da_ultima_nao_grava(client, h):
+    r1 = client.post(URL, json=BODY, headers=h)
+    assert r1.status_code == 201 and r1.json()["duplicada"] is False
+    h2 = {**h, "Idempotency-Key": f"teste-{uuid.uuid4()}"}
+    r2 = client.post(URL, json=body(comentario_analise="texto diferente"), headers=h2)
+    assert r2.status_code == 200
+    assert r2.json()["duplicada"] is True
+    assert r2.json()["id_analise"] == r1.json()["id_analise"]
+    with psycopg.connect(settings.database_url) as conn:
+        n = conn.execute("SELECT count(*) FROM cotacoes.analise WHERE idempotency_key = %s",
+                         (h2["Idempotency-Key"],)).fetchone()[0]
+    assert n == 0
