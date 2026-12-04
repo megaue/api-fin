@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Painel de opções</title>
+<style>
+:root{--bg:#fff;--fg:#1b1f24;--mut:#6b7280;--bd:#e5e7eb;--pos:#15803d;--neg:#b91c1c;--acc:#2563eb}
+@media(prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e5e7eb;--mut:#9ca3af;--bd:#2a2f36;--pos:#4ade80;--neg:#f87171;--acc:#60a5fa}}
+body{font:14px system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:16px;max-width:1100px;margin:auto}
+h1{font-size:18px;margin:0 0 12px}nav{display:flex;gap:4px;border-bottom:1px solid var(--bd);margin-bottom:16px}
+nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:8px 14px;cursor:pointer;font:inherit}
+nav button.on{color:var(--fg);border-color:var(--acc)}
+table{border-collapse:collapse;width:100%;margin:8px 0 20px}th,td{padding:6px 8px;border-bottom:1px solid var(--bd);text-align:right;white-space:nowrap}
+th:first-child,td:first-child,.l{text-align:left}th{color:var(--mut);font-weight:500}
+.pos{color:var(--pos)}.neg{color:var(--neg)}.mut{color:var(--mut)}.card{border:1px solid var(--bd);border-radius:8px;padding:10px 14px;display:inline-block;margin:0 8px 12px 0}
+.card b{display:block;font-size:20px}.aviso{color:var(--mut);font-size:12px}.scroll{overflow-x:auto}
+input,button.go{font:inherit;padding:6px 8px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)}
+#login{max-width:320px;margin:80px auto}#erro{color:var(--neg)}
+</style></head><body>
+<div id="login" hidden><h1>Painel de opções</h1><p>Informe o token de acesso.</p>
+<input id="tk" type="password" autocomplete="off" style="width:100%;box-sizing:border-box"><p><button class="go" id="entrar">Entrar</button></p><p id="erro"></p></div>
+<div id="app" hidden>
+<h1>Painel de opções <button class="go" id="sair" style="float:right">Sair</button></h1>
+<nav><button data-a="abertas" class="on">Operações abertas</button><button data-a="ir">Imposto de renda</button><button data-a="hist">Histórico</button></nav>
+<section id="abertas"></section><section id="ir" hidden></section><section id="hist" hidden></section></div>
+<script>
+const $=s=>document.querySelector(s);
+const brl=v=>v==null?'—':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const cls=v=>v==null?'mut':(v>=0?'pos':'neg');
+const val=v=>`<span class="${cls(v)}">${brl(v)}</span>`;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let tok=sessionStorage.getItem('ptk')||'';
+async function api(p){const r=await fetch('/painel/api/'+p,{headers:{Authorization:'Bearer '+tok}});
+ if(r.status==401||r.status==503){sessionStorage.removeItem('ptk');tok='';mostrar();throw new Error(r.status==503?'painel desativado':'token inválido');}
+ if(!r.ok)throw new Error('erro '+r.status);return r.json();}
+function mostrar(){$('#login').hidden=!!tok;$('#app').hidden=!tok;if(tok)aba('abertas');}
+$('#entrar').onclick=async()=>{tok=$('#tk').value.trim();$('#tk').value='';$('#erro').textContent='';
+ try{await api('historico');sessionStorage.setItem('ptk',tok);mostrar();}catch(e){$('#erro').textContent=e.message;tok='';}};
+$('#sair').onclick=()=>{sessionStorage.removeItem('ptk');tok='';mostrar();};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>aba(b.dataset.a));
+function aba(a){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.a==a));
+ for(const s of['abertas','ir','hist'])$('#'+s).hidden=s!=a;({abertas,ir,hist})[a]().catch(e=>$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>');}
+async function abertas(){const d=await api('abertas');
+ let h=`<div class="card">Resultado não realizado<b>${val(d.total_nao_realizado)}</b></div>`;
+ h+='<h3>Operações simples</h3><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Atual</th><th>Resultado</th></tr>';
+ for(const o of d.simples)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${brl(o.preco_atual)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;
+ if(!d.simples.length)h+='<tr><td colspan="8" class="mut l">Nenhuma operação aberta.</td></tr>';
+ h+='</table></div><h3>Estratégias</h3>';
+ for(const e of d.estrategias){h+=`<div class="card" style="display:block"><b class="l" style="font-size:15px">${esc(e.nome)} · ${esc(e.ativo_objeto)} <span class="mut">venc. ${esc(e.vencimento)}</span></b>
+  <div class="aviso">Pernas executadas ${e.pernas_executadas}/${e.pernas} · crédito ${brl(e.credito_total)} · risco máx. ${brl(e.risco_maximo)} · equilíbrio ${e.equilibrio_inferior??'—'} / ${e.equilibrio_superior??'—'}</div>
+  <div>Marcado a mercado: ${val(e.resultado_marcado)} · informado: ${val(e.resultado_aberto)}</div>
+  <div class="scroll"><table><tr><th>Perna</th><th>Strike</th><th>Qtd</th><th>Preço exec.</th><th>Atual</th><th>Resultado</th></tr>${e.pernas_detalhe.map(p=>`<tr><td>${esc(p.lado)} ${esc(p.tipo)} ${esc(p.serie)}</td><td>${p.strike}</td><td>${p.qtd_executada??'<span class="mut">pend.</span>'}</td><td>${brl(p.preco_executado)}</td><td>${brl(p.preco_atual)}</td><td>${val(p.resultado_nao_realizado)}</td></tr>`).join('')}</table></div></div>`;}
+ if(!d.estrategias.length)h+='<p class="mut">Nenhuma estratégia aberta.</p>';
+ $('#abertas').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;}
+async function ir(mes){const d=await api('ir'+(mes?'?mes='+mes:''));const m=d.mes;
+ let h=`<p>Mês: <input type="month" id="mes" value="${m}"> </p>
+ <div class="card">Resultado do mês<b>${val(d.resultado_mes)}</b></div><div class="card">Imposto estimado<b>${brl(d.imposto_devido)}</b></div>
+ <div class="card">DARF ${d.darf.codigo}<b style="font-size:14px">${esc(d.darf.vencimento)}</b></div>
+ <table><tr><th>Categoria</th><th>Resultado</th><th>Prejuízo anterior</th><th>Compensado</th><th>Base</th><th>Alíq.</th><th>Imposto</th><th>Prejuízo a levar</th></tr>`;
+ for(const[c,n]of[['swing','Swing trade'],['day','Day trade']]){const x=d.categorias[c];
+  h+=`<tr><td>${n}</td><td>${val(x.resultado)}</td><td>${brl(x.prejuizo_anterior)}</td><td>${brl(x.prejuizo_compensado)}</td><td>${brl(x.base_calculo)}</td><td>${x.aliquota*100}%</td><td><b>${brl(x.imposto)}</b></td><td>${brl(x.prejuizo_a_compensar)}</td></tr>`;}
+ h+='</table><h3>Operações encerradas no mês</h3><div class="scroll"><table><tr><th>Série</th><th>Regime</th><th>Desfecho</th><th>Data</th><th>Qtd</th><th>Resultado</th></tr>';
+ for(const o of d.operacoes)h+=`<tr><td>${esc(o.serie)} ${esc(o.lado)}</td><td>${esc(o.regime)}</td><td>${esc(o.desfecho)}</td><td>${esc(o.data_desfecho)}</td><td>${o.quantidade}</td><td>${val(o.resultado_tributavel)}</td></tr>`;
+ if(!d.operacoes.length)h+='<tr><td colspan="6" class="mut l">Sem operações encerradas no mês.</td></tr>';
+ h+='</table></div>';
+ if(d.sem_resultado.length)h+=`<p class="aviso">${d.sem_resultado.length} operação(ões) sem resultado tributável calculado (exercício de PUT vendida ou dado a revisar): ${d.sem_resultado.map(o=>esc(o.serie)+' #'+o.id).join(', ')}.</p>`;
+ $('#ir').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;$('#mes').onchange=e=>e.target.value&&ir(e.target.value).catch(x=>$('#ir').innerHTML=esc(x.message));}
+async function hist(){const d=(await api('historico')).meses;
+ if(!d.length){$('#hist').innerHTML='<p class="mut">Sem operações encerradas.</p>';return;}
+ const W=Math.max(520,d.length*70+70),H=260,pl=60,pb=28,pt=10,mx=Math.max(...d.map(x=>Math.abs(x.resultado_mes)),1);
+ const y=v=>pt+(H-pt-pb)/2*(1-v/mx),bw=Math.min(40,(W-pl)/d.length*0.6);
+ let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px" role="img" aria-label="Resultado mensal"><line x1="${pl}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="var(--bd)"/>
+ <text x="${pl-6}" y="${y(mx)+4}" text-anchor="end" font-size="10" fill="var(--mut)">${brl(mx)}</text><text x="${pl-6}" y="${y(-mx)+4}" text-anchor="end" font-size="10" fill="var(--mut)">${brl(-mx)}</text>`;
+ let pts=[];const am=Math.max(...d.map(x=>Math.abs(x.acumulado)),1);const ya=v=>pt+(H-pt-pb)/2*(1-v/am);
+ d.forEach((x,i)=>{const cx=pl+(i+.5)*(W-pl)/d.length,v=x.resultado_mes,t=Math.min(y(v),y(0)),hh=Math.max(Math.abs(y(v)-y(0)),1);
+  s+=`<rect x="${cx-bw/2}" y="${t}" width="${bw}" height="${hh}" rx="2" fill="var(--${v>=0?'pos':'neg'})"><title>${x.mes}: ${brl(v)}</title></rect><text x="${cx}" y="${H-10}" text-anchor="middle" font-size="10" fill="var(--mut)">${x.mes.slice(5)}/${x.mes.slice(2,4)}</text>`;
+  pts.push(cx+','+ya(x.acumulado));});
+ s+=`<polyline points="${pts.join(' ')}" fill="none" stroke="var(--acc)" stroke-width="2"/></svg>`;
+ let h=`<p class="aviso">Barras: resultado do mês. Linha azul: acumulado (escala própria, máx. ${brl(am)}).</p>${s}<div class="scroll"><table><tr><th>Mês</th><th>Operações</th><th>Swing</th><th>Day trade</th><th>Resultado</th><th>Acumulado</th><th>IR estimado</th></tr>`;
+ for(const x of[...d].reverse())h+=`<tr><td>${x.mes}</td><td>${x.operacoes}</td><td>${val(x.swing)}</td><td>${val(x.day)}</td><td>${val(x.resultado_mes)}</td><td>${val(x.acumulado)}</td><td>${brl(x.imposto_devido)}</td></tr>`;
+ $('#hist').innerHTML=h+'</table></div>';}
+mostrar();
+</script></body></html>

@@ -5,6 +5,7 @@ import pytest
 # valores fictícios para os testes que não tocam o banco (ex.: CI)
 os.environ.setdefault("DATABASE_URL", "postgresql://x:x@localhost:5432/x")
 os.environ.setdefault("API_TOKEN", "token-de-teste")
+os.environ.setdefault("PAINEL_TOKEN", "painel-teste")
 
 INTEGRACAO = os.environ.get("RUN_INTEGRATION") == "1"
 

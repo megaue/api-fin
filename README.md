@@ -31,3 +31,10 @@ Headers: `Authorization: Bearer <API_TOKEN>`, `Idempotency-Key`, `Content-Type: 
 ## Documentação
 
 - Guia de integração (endpoints, exemplos, erros): [docs/API.md](docs/API.md)
+
+## Painel web
+
+`GET /painel` serve a tela (abas: operações abertas com resultado, IR estimado do mês com compensação de prejuízo,
+histórico mensal com gráfico). Os dados vêm de `/painel/api/{abertas,ir,historico}`, protegidos por Bearer com
+`PAINEL_TOKEN` (distinto de `API_TOKEN`; vazio = painel desativado). O IR é estimativa: swing 15%, day trade 20%,
+sem isenção dos R$ 20 mil, prejuízo compensa só na mesma categoria, DARF 6015, IRRF não considerado.

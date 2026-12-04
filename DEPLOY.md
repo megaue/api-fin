@@ -8,6 +8,7 @@ Imagem Docker (`Dockerfile`), porta **8000**, health check em `GET /health`. Pip
 |---|---|---|
 | `DATABASE_URL` | sim | `postgresql://USUARIO:SENHA@HOST:PORTA/cotacao`. Dentro do cluster o host é `10.10.0.3`; fora, exige IP liberado na porta 15341 no hPanel. |
 | `API_TOKEN` | sim | Token Bearer do `POST /v1/monitoramento-opcoes/analises`. Gerar um novo por ambiente (`python -c "import secrets;print(secrets.token_urlsafe(32))"`). O agendador usa o mesmo valor. |
+| `PAINEL_TOKEN` | não | Token da tela `/painel` (operações abertas, IR do mês, histórico). Distinto do `API_TOKEN`. Vazio = painel desativado (503). Gerar um por ambiente, mesmo comando acima. |
 | `POOL_MAX_SIZE` | não (5) | Conexões por worker no pool de leitura. O banco aceita no máximo 20 no total; a escrita usa mais 2 por worker. Com 2 workers o uso é ~14. |
 | `MAX_CODIGOS` | não (200) | Máx. de códigos por consulta. |
 | `MAX_JANELA_DIAS` | não (31) | Janela máxima de consulta. |
