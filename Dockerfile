@@ -16,5 +16,5 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status==200 else 1)"
 
-# DATABASE_URL e API_TOKEN são injetados em tempo de execução (nunca na imagem)
+# DATABASE_URL, API_TOKEN e PAINEL_TOKEN são injetados em tempo de execução (nunca na imagem)
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers"]

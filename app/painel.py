@@ -136,7 +136,7 @@ def historico(request: Request):
         itens.append({"mes": l["mes"], "resultado_mes": l["resultado_mes"], "acumulado": acum.quantize(_D2),
                       "imposto_devido": l["imposto_devido"],
                       "swing": l["categorias"]["swing"]["resultado"], "day": l["categorias"]["day"]["resultado"],
-                      "operacoes": sum(1 for o in com if o["data_desfecho"].strftime("%Y-%m") == l["mes"])})
+                      "operacoes": [o for o in com if o["data_desfecho"].strftime("%Y-%m") == l["mes"]]})
     return {"meses": itens}
 
 
@@ -145,9 +145,11 @@ SELECT id, serie, tipo, lado, regime, data_abertura, quantidade, premio_unitario
 FROM cotacoes.vw_operacao_opcao WHERE desfecho IS NULL ORDER BY data_abertura, id
 """
 SQL_PRECOS = """
-SELECT a.codigo, c.ultimo, c.oferta_compra, c.oferta_venda, c.intervalo_em
+SELECT a.codigo, c.ultimo, c.ultimo_negocio_em, c.oferta_compra, c.oferta_venda,
+       c.volume_oferta_compra, c.volume_oferta_venda, c.intervalo_em
 FROM cotacoes.ativo a
-JOIN LATERAL (SELECT ultimo, oferta_compra, oferta_venda, intervalo_em FROM cotacoes.cotacao
+JOIN LATERAL (SELECT ultimo, ultimo_negocio_em, oferta_compra, oferta_venda, volume_oferta_compra,
+                     volume_oferta_venda, intervalo_em FROM cotacoes.cotacao
               WHERE ativo_id = a.id ORDER BY intervalo_em DESC LIMIT 1) c ON true
 WHERE a.codigo = ANY(%s)
 """
@@ -171,6 +173,102 @@ def marcar(lado: str, qtd, premio, atual: Decimal | None) -> Decimal | None:
     return _q(Decimal(qtd) * dif)
 
 
+SEM_COTACAO = "desmonte integral sem cotação suficiente"
+
+
+def _dec(v) -> Decimal | None:
+    return None if v is None else Decimal(str(v))
+
+
+def analisar_perna(p: dict, preco: dict | None, lotes: list[dict]) -> dict:
+    """Entrada, quantidade em aberto, resultado em aberto, saída estimada e realizado de uma perna."""
+    exec_ok = p["qtd_executada"] is not None and p["preco_executado"] is not None
+    entrada = _dec(p["preco_executado"] if exec_ok else p["premio_indicativo"])
+    abertos = [l for l in lotes if l["desfecho"] is None]
+    fechados = [l for l in lotes if l["desfecho"] is not None]
+    if lotes:
+        qtd = sum((_dec(l["quantidade"]) for l in abertos), Decimal(0))
+    else:
+        qtd = _dec(p["qtd_executada"] if exec_ok else p["qtd_planejada"])
+    at = preco_atual(preco)
+    ult = preco is not None and preco["ultimo"] is not None
+    res = marcar(p["lado"], qtd, entrada, at) if qtd > 0 else Decimal("0.00")
+
+    venda = p["lado"] == "Venda"
+    fluxo_ent = _q(qtd * entrada * (1 if venda else -1))
+    saida = {"lado_oferta": "ask" if venda else "bid", "preco": None, "volume": None, "ok": False,
+             "motivo": None, "fluxo": None}
+    if qtd == 0:
+        saida |= {"ok": True, "fluxo": Decimal("0.00"), "motivo": "sem quantidade em aberto"}
+    elif preco is None:
+        saida["motivo"] = "sem cotação"
+    else:
+        px = _dec(preco["oferta_venda" if venda else "oferta_compra"])
+        vol = _dec(preco["volume_oferta_venda" if venda else "volume_oferta_compra"])
+        saida |= {"preco": px, "volume": vol}
+        if px is None:
+            saida["motivo"] = f"sem {saida['lado_oferta']}"
+        elif vol is None:
+            saida["motivo"] = f"volume do {saida['lado_oferta']} não informado"
+        elif vol < qtd:
+            saida["motivo"] = f"volume do {saida['lado_oferta']} ({vol:f}) menor que a quantidade ({qtd:f})"
+        else:
+            saida |= {"ok": True, "fluxo": _q(qtd * px * (-1 if venda else 1))}
+    realizado = [l["resultado_tributavel"] for l in fechados]
+    return {
+        **{k: p[k] for k in ("lado", "tipo", "serie", "strike", "qtd_planejada", "qtd_executada", "preco_executado",
+                             "premio_indicativo")},
+        "executada": exec_ok, "entrada_fonte": "executado" if exec_ok else "planejado",
+        "preco_entrada": entrada, "qtd_aberta": qtd, "fluxo_entrada": fluxo_ent,
+        "preco_atual": at, "preco_atual_fonte": None if at is None else ("Último negócio" if ult else "Média bid/ask"),
+        "preco_atual_em": None if preco is None else (preco["ultimo_negocio_em"] if ult else preco["intervalo_em"]),
+        "resultado_nao_realizado": res,
+        "oferta_em": None if preco is None else preco["intervalo_em"], "saida": saida,
+        "encerrada": bool(lotes) and not abertos,
+        "realizado": _q(sum((Decimal(r) for r in realizado if r is not None), Decimal(0))) if fechados else None,
+        "lotes_encerrados": len(fechados), "lotes_encerrados_sem_resultado": sum(1 for r in realizado if r is None)}
+
+
+def analisar_estrategia(e: dict, pernas: list[dict], precos: dict, lotes: dict[int, list[dict]]) -> dict:
+    legs = [analisar_perna(p, precos.get(p["serie"]), lotes.get(p["operacao_opcao_id"], [])
+                           if p["operacao_opcao_id"] else []) for p in pernas]
+    abertas = [l for l in legs if l["qtd_aberta"] > 0]
+    n_exec = sum(1 for l in legs if l["executada"])
+    base = "executada" if n_exec == len(legs) else "planejada" if n_exec == 0 else "mista"
+    sem_preco = [l for l in abertas if l["resultado_nao_realizado"] is None]
+    total = None if sem_preco else _q(sum((l["resultado_nao_realizado"] for l in abertas), Decimal(0)))
+    rotulo = {"executada": "Resultado pelo preço executado",
+              "planejada": "Simulação pela entrada planejada",
+              "mista": "Estimado: pernas confirmadas e pendentes"}[base]
+    fluxo_ent = _q(sum((l["fluxo_entrada"] for l in abertas), Decimal(0)))
+    if not abertas:
+        desmonte = {"disponivel": True, "fluxo_saida": Decimal("0.00"), "custo_liquido_saida": Decimal("0.00"),
+                    "resultado": Decimal("0.00"), "captura_credito_pct": None, "intervalos_diferentes": False,
+                    "pendencias": []}
+    elif all(l["saida"]["ok"] for l in abertas):
+        fs = _q(sum((l["saida"]["fluxo"] for l in abertas), Decimal(0)))
+        res = _q(fluxo_ent + fs)
+        desmonte = {"disponivel": True, "fluxo_saida": fs, "custo_liquido_saida": _q(-fs), "resultado": res,
+                    "captura_credito_pct": _q(res / fluxo_ent * 100) if fluxo_ent > 0 else None,
+                    "intervalos_diferentes": len({l["oferta_em"] for l in abertas}) > 1, "pendencias": []}
+    else:
+        desmonte = {"disponivel": False, "mensagem": SEM_COTACAO,
+                    "pendencias": [f"{l['serie']}: {l['saida']['motivo']}" for l in abertas if not l["saida"]["ok"]]}
+    fechadas = [l for l in legs if l["lotes_encerrados"]]
+    realizado = {"resultado": _q(sum((l["realizado"] or 0 for l in fechadas), Decimal(0))) if fechadas else None,
+                 "lotes": sum(l["lotes_encerrados"] for l in legs),
+                 "sem_resultado": sum(l["lotes_encerrados_sem_resultado"] for l in legs),
+                 "parcial": bool(fechadas) and bool(abertas)}
+    return ({k: e[k] for k in ("id", "nome", "ativo_objeto", "vencimento", "data_entrada", "pernas",
+                               "pernas_executadas", "credito_total", "risco_maximo", "ganho_maximo",
+                               "equilibrio_inferior", "equilibrio_superior", "pop", "resultado_aberto")}
+            | {"informado": {"resultado": e["resultado_aberto"], "registrado_em": e.get("atualizado_em")},
+               "base_entrada": base, "estimado": base != "executada", "rotulo_base": rotulo,
+               "resultado_marcado": total, "resultado_nao_realizado": total, "fluxo_entrada": fluxo_ent,
+               "realizado": realizado, "desmonte": desmonte,
+               "encerrada_integralmente": bool(legs) and not abertas, "pernas_detalhe": legs})
+
+
 @router.get("/abertas")
 def abertas(request: Request):
     """Lotes em aberto e estratégias em aberto, marcados a mercado pela última cotação da série."""
@@ -181,10 +279,22 @@ def abertas(request: Request):
         ests = cur.fetchall()
         pernas: dict[int, list[dict]] = {}
         if ests:
+            cur.execute("SELECT id, atualizado_em FROM cotacoes.estrategia_opcao WHERE id = ANY(%s)",
+                        ([e["id"] for e in ests],))
+            atual = {r["id"]: r["atualizado_em"] for r in cur.fetchall()}
+            for e in ests:
+                e["atualizado_em"] = atual.get(e["id"])
             cur.execute("SELECT * FROM cotacoes.estrategia_opcao_perna WHERE estrategia_id = ANY(%s) ORDER BY id",
                         ([e["id"] for e in ests],))
             for p in cur.fetchall():
                 pernas.setdefault(p["estrategia_id"], []).append(p)
+        ids_op = [p["operacao_opcao_id"] for ps in pernas.values() for p in ps if p["operacao_opcao_id"]]
+        lotes: dict[int, list[dict]] = {}
+        if ids_op:  # lote vinculado + partes encerradas dele (lote_origem_id)
+            cur.execute("SELECT * FROM cotacoes.vw_operacao_opcao WHERE id = ANY(%s) OR lote_origem_id = ANY(%s)",
+                        (ids_op, ids_op))
+            for r in cur.fetchall():
+                lotes.setdefault(r["lote_origem_id"] or r["id"], []).append(r)
         series = {o["serie"] for o in simples} | {p["serie"] for ps in pernas.values() for p in ps}
         cur.execute(SQL_PRECOS, (list(series),)) if series else None
         precos = {r["codigo"]: r for r in cur.fetchall()} if series else {}
@@ -197,26 +307,7 @@ def abertas(request: Request):
         itens_simples.append({**o, "preco_atual": at, "cotacao_em": pr["intervalo_em"] if pr else None,
                               "resultado_nao_realizado": marcar(o["lado"], o["quantidade"], o["premio_unitario"], at),
                               "em_estrategia": o["id"] in ja_em_estrategia})
-    itens_est = []
-    for e in ests:
-        legs, total, completo = [], Decimal(0), True
-        for p in pernas.get(e["id"], []):
-            exec_ok = p["qtd_executada"] is not None and p["preco_executado"] is not None
-            at = preco_atual(precos.get(p["serie"]))
-            r = marcar(p["lado"], p["qtd_executada"], p["preco_executado"], at) if exec_ok else None
-            if exec_ok and r is not None:
-                total += r
-            elif exec_ok:
-                completo = False
-            legs.append({**{k: p[k] for k in ("lado", "tipo", "serie", "strike", "qtd_planejada", "qtd_executada",
-                                              "preco_executado", "premio_indicativo")},
-                         "preco_atual": at, "resultado_nao_realizado": r, "executada": exec_ok})
-        executadas = sum(1 for l in legs if l["executada"])
-        marcado = _q(total) if executadas and completo else None
-        itens_est.append({k: e[k] for k in ("id", "nome", "ativo_objeto", "vencimento", "data_entrada", "pernas",
-                                            "pernas_executadas", "credito_total", "risco_maximo", "ganho_maximo",
-                                            "equilibrio_inferior", "equilibrio_superior", "pop", "resultado_aberto")}
-                          | {"resultado_marcado": marcado, "pernas_detalhe": legs})
+    itens_est = [analisar_estrategia(e, pernas.get(e["id"], []), precos, lotes) for e in ests]
     soma = sum([i["resultado_nao_realizado"] for i in itens_simples if i["resultado_nao_realizado"] is not None
                 and not i["em_estrategia"]] +
                [i["resultado_marcado"] for i in itens_est if i["resultado_marcado"] is not None], Decimal(0))

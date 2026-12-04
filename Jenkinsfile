@@ -53,7 +53,7 @@ pipeline {
             when { expression { (params.BRANCH_NAME ?: 'main') == 'main' } }
             steps {
                 // TODO(devops): implantar "$IMAGE:$TAG" no ambiente alvo, injetando como segredos
-                // as variáveis DATABASE_URL e API_TOKEN (ver DEPLOY.md). Nunca registrar seus valores no log.
+                // as variáveis DATABASE_URL, API_TOKEN e PAINEL_TOKEN (ver DEPLOY.md). Nunca registrar seus valores no log.
                 echo "Implantar ${env.IMAGE}:${env.TAG}"
             }
         }
