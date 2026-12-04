@@ -97,7 +97,10 @@ def montar_html(id_, criado_em, chave, req) -> str:
             tot_base += abs(op.fluxo_montagem)
         badge = (f'<span style="color:{VERDE if ok else CINZA}">● estimativa</span>' if ok
                  else f'<span style="color:{CINZA}">● dados insuficientes</span>')
-        linhas.append("<tr>" + _td(escape(op.id_operacao), align="left", bold=True)
+        tickers = " · ".join(escape(p.codigo) for p in op.pontas)
+        rotulo = (f'{escape(op.id_operacao)}<br><span style="font-weight:normal;font-size:12px;'
+                  f'color:{CINZA}">{tickers}</span>')
+        linhas.append("<tr>" + _td(rotulo, align="left", bold=True)
                       + _td(_num(op.fluxo_montagem), _cor(op.fluxo_montagem))
                       + _td(_num(op.fluxo_saida_estimado), _cor(op.fluxo_saida_estimado))
                       + _td(_num(op.resultado_bruto_estimado), _cor(op.resultado_bruto_estimado), True)
