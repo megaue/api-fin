@@ -65,12 +65,25 @@ Consulta cotações por código de ativo. Sem autenticação (restrinja por rede
       "book": null
     }
   ],
-  "sem_cotacao": ["XXXX1"]
+  "sem_cotacao": ["XXXX1"],
+  "ultima_coleta_geral_em": "2026-12-02T17:10:12.396-03:00",
+  "liquidez": [
+    { "codigo": "PETR4", "ultimo_negocio_em": "2026-12-02T17:09:46-03:00",
+      "ultima_coleta_em": "2026-12-02T17:10:12.396-03:00", "situacao": "negociando" }
+  ]
 }
 ```
 
 - `cotacoes`: um item por intervalo disponível de cada código, em ordem cronológica.
 - `sem_cotacao`: códigos pedidos sem nenhuma cotação no período (não é erro).
+- `liquidez`: um resumo por código **cadastrado** pedido, **independente da janela** (considera todo o histórico):
+  - `ultimo_negocio_em`: último negócio conhecido, mesmo anterior à janela (`null` se nunca houve).
+  - `ultima_coleta_em`: última coleta que trouxe o código.
+  - `situacao`, regra da API (referência = `ultima_coleta_geral_em`, a última ingestão de qualquer ativo):
+    - `coleta_parada`: a coleta do código está atrasada em relação à ingestão geral por mais de 15 min (`COLETA_ATRASO_MAX_MINUTOS`) → problema de coleta.
+    - `sem_negocio_recente`: coleta em dia, mas o último negócio tem mais de 30 min (`LIQUIDEZ_LIMITE_MINUTOS`) → opção sem negócios.
+    - `negociando`: coleta em dia e negócio dentro do limite.
+  - Códigos inexistentes aparecem só em `sem_cotacao`.
 - `book` é reservado (hoje sempre `null`).
 
 ### Erros
@@ -184,8 +197,9 @@ O agendador envia, a cada execução, todas as posições analisadas. A API grav
 
 | Status | Significado | Corpo |
 |---|---|---|
-| `201 Created` | análise nova gravada | `{"id_analise": "<uuid>", "criado_em": "..."}` |
-| `200 OK` | reenvio idempotente (mesma chave **e** mesmo conteúdo): nada é duplicado, volta o mesmo `id_analise`; e-mail não é reenviado | idem |
+| `201 Created` | análise nova gravada | `{"id_analise": "<uuid>", "criado_em": "...", "duplicada": false}` |
+| `200 OK` | reenvio idempotente (mesma chave **e** mesmo conteúdo): nada é duplicado, volta o mesmo `id_analise`; e-mail não é reenviado | idem, `"duplicada": false` |
+| `200 OK` + `"duplicada": true` | **análise duplicada**: os dados (operações, quantidades, preços de saída e horários dos preços) são iguais aos da **última** análise gravada, mesmo com `Idempotency-Key` nova. Nada é gravado nem enviado por e-mail | `{"id_analise": "<da anterior>", "criado_em": "<da anterior>", "duplicada": true}` |
 | `401` | token ausente/inválido | `{"detail": "token inválido ou ausente"}` |
 | `409 Conflict` | `Idempotency-Key` já usada com conteúdo diferente | `{"detail": "Idempotency-Key já utilizada com conteúdo diferente"}` |
 | `422` | cabeçalho ou corpo inválido (lista de erros em `detail`) | ver abaixo |
@@ -216,6 +230,13 @@ Exemplo `422`:
 - Mesmo conteúdo = mesmo resultado, independente de formatação: `180.00` ≡ `180.0`, e o mesmo instante em fusos diferentes é equivalente. A ordem das chaves do JSON não importa.
 - Se o conteúdo mudou, **use uma nova chave**; reutilizar a antiga retorna `409`.
 - Tratar `200` e `201` como sucesso; **não** retentar em `409`/`422`/`401` sem corrigir a causa.
+
+### Duplicidade por conteúdo ("novo" é definido pela API)
+
+- A API compara o hash dos **dados** com o da última análise gravada. Entram no hash: `id_operacao`, `status`, `fluxo_montagem`, e por ponta `codigo`, `lado_saida`, `quantidade`, `preco_saida_unitario`, `preco_saida_em`. **Não** entram: `periodo`, `moeda`, `comentario_analise`, `fonte_preco_saida`, resultados derivados e a `Idempotency-Key`.
+- Igual → **HTTP 200** com `"duplicada": true` (e não 409; `409` continua só para chave reutilizada com conteúdo diferente). O cliente deve tratar como `motivo=hash_igual`.
+- Qualquer preço ou horário de preço diferente muda o hash e a análise é gravada normalmente (`201`).
+- Replay da mesma `Idempotency-Key` continua `200` com `"duplicada": false`.
 
 ### Exemplo curl
 
