@@ -40,7 +40,7 @@ function aba(a){document.querySelectorAll('nav button').forEach(b=>b.classList.t
  for(const s of['abertas','ir','hist'])$('#'+s).hidden=s!=a;({abertas,ir,hist})[a]().catch(e=>$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>');}
 const hora=v=>v?esc(String(v).replace('T',' ').slice(0,16)):'—';
 function estrategia(e){const dm=e.desmonte,re=e.realizado,inf=e.informado;
- const pern=e.pernas_detalhe.map(p=>`<tr><td>${esc(p.lado)} ${esc(p.tipo)} ${esc(p.serie)}</td><td>${p.strike}</td><td>${p.qtd_aberta}</td><td>${brl(p.preco_entrada)}<br><span class="mut">${p.entrada_fonte==='executado'?'executado':'planejado (pendente)'}</span></td><td>${brl(p.preco_atual)}<br><span class="mut">${p.preco_atual_fonte?esc(p.preco_atual_fonte)+' '+hora(p.preco_atual_em):'sem cotação'}</span></td><td>${val(p.resultado_nao_realizado)}</td><td>${p.saida.ok?brl(p.saida.preco)+' <span class="mut">'+p.saida.lado_oferta+'</span>':'<span class="mut">'+esc(p.saida.motivo||'—')+'</span>'}</td></tr>`).join('');
+ const pern=e.pernas_detalhe.map(p=>`<tr><td>${esc(p.lado)} ${esc(p.tipo)} ${esc(p.serie)}</td><td>${esc(p.vencimento)}</td><td>${p.strike??'—'}</td><td>${p.qtd_aberta}</td><td>${brl(p.preco_entrada)}<br><span class="mut">${p.entrada_fonte==='executado'?'executado':'planejado (pendente)'}</span></td><td>${brl(p.preco_atual)}<br><span class="mut">${p.preco_atual_fonte?esc(p.preco_atual_fonte)+' '+hora(p.preco_atual_em):'sem cotação'}</span></td><td>${val(p.resultado_nao_realizado)}</td><td>${p.saida.ok?brl(p.saida.preco)+' <span class="mut">'+p.saida.lado_oferta+'</span>':'<span class="mut">'+esc(p.saida.motivo||'—')+'</span>'}</td></tr>`).join('');
  const desm=dm.disponivel?`<div>Custo líquido de saída: <b>${brl(dm.custo_liquido_saida)}</b> · Resultado pelo desmonte: ${val(dm.resultado)}${dm.captura_credito_pct!=null?` · captura do crédito inicial: ${dm.captura_credito_pct}%`:''}${dm.intervalos_diferentes?' <span class="mut">(ofertas de intervalos diferentes)</span>':''}</div>`
   :`<div class="aviso">${esc(dm.mensagem)}: ${esc(dm.pendencias.join('; '))}</div>`;
  const real=re.lotes?`<div>Realizado (encerrado, após taxas): ${val(re.resultado)}${re.sem_resultado?' <span class="mut">('+re.sem_resultado+' sem resultado apurável)</span>':''}${re.parcial?' · saldo aberto estimado: '+val(e.resultado_marcado):''}</div>`:'';
@@ -50,13 +50,13 @@ function estrategia(e){const dm=e.desmonte,re=e.realizado,inf=e.informado;
   ${desm}${real}
   <div>Informado pela corretora: ${val(inf.resultado)} <span class="mut">${inf.registrado_em?'registro atualizado em '+hora(inf.registrado_em):''}</span></div>
   ${e.encerrada_integralmente?'<div class="aviso">Estrutura integralmente encerrada.</div>':''}
-  <div class="scroll"><table><tr><th>Perna</th><th>Strike</th><th>Qtd aberta</th><th>Entrada</th><th>Preço atual</th><th>Resultado</th><th>Saída (ask/bid)</th></tr>${pern}</table></div></div>`;}
+  <div class="scroll"><table><tr><th>Perna</th><th>Vencimento</th><th>Strike</th><th>Qtd aberta</th><th>Entrada</th><th>Preço atual</th><th>Resultado</th><th>Saída (ask/bid)</th></tr>${pern}</table></div></div>`;}
 
 async function abertas(){const d=await api('abertas');
  let h=`<div class="card">Resultado não realizado<b>${val(d.total_nao_realizado)}</b></div>`;
- h+='<h3>Operações simples</h3><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Atual</th><th>Resultado</th></tr>';
- for(const o of d.simples)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${brl(o.preco_atual)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;
- if(!d.simples.length)h+='<tr><td colspan="8" class="mut l">Nenhuma operação aberta.</td></tr>';
+ h+='<h3>Operações simples</h3><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Vencimento</th><th>Strike</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Atual</th><th>Resultado</th></tr>';
+ for(const o of d.simples)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${brl(o.preco_atual)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;
+ if(!d.simples.length)h+='<tr><td colspan="10" class="mut l">Nenhuma operação aberta.</td></tr>';
  h+='</table></div><h3>Estratégias</h3>';
  for(const e of d.estrategias)h+=estrategia(e);
  if(!d.estrategias.length)h+='<p class="mut">Nenhuma estratégia aberta.</p>';
@@ -68,8 +68,8 @@ async function ir(mes){const d=await api('ir'+(mes?'?mes='+mes:''));const m=d.me
  <table><tr><th>Categoria</th><th>Resultado</th><th>Prejuízo anterior</th><th>Compensado</th><th>Base</th><th>Alíq.</th><th>Imposto</th><th>Prejuízo a levar</th></tr>`;
  for(const[c,n]of[['swing','Swing trade'],['day','Day trade']]){const x=d.categorias[c];
   h+=`<tr><td>${n}</td><td>${val(x.resultado)}</td><td>${brl(x.prejuizo_anterior)}</td><td>${brl(x.prejuizo_compensado)}</td><td>${brl(x.base_calculo)}</td><td>${x.aliquota*100}%</td><td><b>${brl(x.imposto)}</b></td><td>${brl(x.prejuizo_a_compensar)}</td></tr>`;}
- h+='</table><h3>Operações encerradas no mês</h3><div class="scroll"><table><tr><th>Série</th><th>Regime</th><th>Desfecho</th><th>Data</th><th>Qtd</th><th>Resultado</th></tr>';
- for(const o of d.operacoes)h+=`<tr><td>${esc(o.serie)} ${esc(o.lado)}</td><td>${esc(o.regime)}</td><td>${esc(o.desfecho)}</td><td>${esc(o.data_desfecho)}</td><td>${o.quantidade}</td><td>${val(o.resultado_tributavel)}</td></tr>`;
+ h+='</table><h3>Operações encerradas no mês</h3><div class="scroll"><table><tr><th>Série</th><th>Vencimento</th><th>Strike</th><th>Regime</th><th>Desfecho</th><th>Data</th><th>Qtd</th><th>Resultado</th></tr>';
+ for(const o of d.operacoes)h+=`<tr><td>${esc(o.serie)} ${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${esc(o.regime)}</td><td>${esc(o.desfecho)}</td><td>${esc(o.data_desfecho)}</td><td>${o.quantidade}</td><td>${val(o.resultado_tributavel)}</td></tr>`;
  if(!d.operacoes.length)h+='<tr><td colspan="6" class="mut l">Sem operações encerradas no mês.</td></tr>';
  h+='</table></div>';
  if(d.sem_resultado.length)h+=`<p class="aviso">${d.sem_resultado.length} operação(ões) sem resultado tributável calculado (exercício de PUT vendida ou dado a revisar): ${d.sem_resultado.map(o=>esc(o.serie)+' #'+o.id).join(', ')}.</p>`;
@@ -95,8 +95,8 @@ async function hist(){const d=(await api('historico')).meses;
  let h=`<p class="aviso">Barras: resultado do mês (eixo esquerdo). Linha azul: acumulado (eixo direito, escala própria).</p>${s}<div class="scroll"><table><tr><th>Mês</th><th>Operações</th><th>Swing</th><th>Day trade</th><th>Resultado</th><th>Acumulado</th><th>IR estimado</th></tr>`;
  for(const x of[...d].reverse())h+=`<tr><td>${x.mes}</td><td>${x.operacoes.length}</td><td>${val(x.swing)}</td><td>${val(x.day)}</td><td>${val(x.resultado_mes)}</td><td>${val(x.acumulado)}</td><td>${brl(x.imposto_devido)}</td></tr>`;
  h+='</table></div><h3>Operações encerradas por mês</h3>';
- for(const x of[...d].reverse()){h+=`<h4 style="margin:14px 0 4px">${x.mes} <span class="mut">· ${val(x.resultado_mes)}</span></h4><div class="scroll"><table><tr><th>Série</th><th>Regime</th><th>Desfecho</th><th>Data</th><th>Qtd</th><th>Resultado</th></tr>`;
-  for(const o of x.operacoes)h+=`<tr><td>${esc(o.serie)} ${esc(o.lado)}</td><td>${esc(o.regime)}</td><td>${esc(o.desfecho)}</td><td>${esc(o.data_desfecho)}</td><td>${o.quantidade}</td><td>${val(o.resultado_tributavel)}</td></tr>`;
+ for(const x of[...d].reverse()){h+=`<h4 style="margin:14px 0 4px">${x.mes} <span class="mut">· ${val(x.resultado_mes)}</span></h4><div class="scroll"><table><tr><th>Série</th><th>Vencimento</th><th>Strike</th><th>Regime</th><th>Desfecho</th><th>Data</th><th>Qtd</th><th>Resultado</th></tr>`;
+  for(const o of x.operacoes)h+=`<tr><td>${esc(o.serie)} ${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${esc(o.regime)}</td><td>${esc(o.desfecho)}</td><td>${esc(o.data_desfecho)}</td><td>${o.quantidade}</td><td>${val(o.resultado_tributavel)}</td></tr>`;
   h+='</table></div>';}
  $('#hist').innerHTML=h;}
 mostrar();

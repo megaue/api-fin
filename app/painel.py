@@ -85,8 +85,10 @@ def apurar_ir(ops: list[dict]) -> list[dict]:
 
 
 SQL_FECHADAS = """
-SELECT id, serie, tipo, lado, regime, desfecho, data_desfecho, quantidade, resultado_tributavel, conferencia
-FROM cotacoes.vw_operacao_opcao WHERE desfecho IS NOT NULL ORDER BY data_desfecho, id
+SELECT v.id, v.serie, v.tipo, v.lado, v.regime, v.desfecho, v.data_desfecho, v.quantidade, v.resultado_tributavel,
+       v.conferencia, a.vencimento, coalesce(v.strike, a.strike) AS strike
+FROM cotacoes.vw_operacao_opcao v LEFT JOIN cotacoes.ativo a ON a.codigo = v.serie
+WHERE v.desfecho IS NOT NULL ORDER BY v.data_desfecho, v.id
 """
 
 
@@ -141,11 +143,13 @@ def historico(request: Request):
 
 
 SQL_ABERTAS = """
-SELECT id, serie, tipo, lado, regime, data_abertura, quantidade, premio_unitario, taxas_totais
-FROM cotacoes.vw_operacao_opcao WHERE desfecho IS NULL ORDER BY data_abertura, id
+SELECT v.id, v.serie, v.tipo, v.lado, v.regime, v.data_abertura, v.quantidade, v.premio_unitario, v.taxas_totais,
+       a.vencimento, coalesce(v.strike, a.strike) AS strike
+FROM cotacoes.vw_operacao_opcao v LEFT JOIN cotacoes.ativo a ON a.codigo = v.serie
+WHERE v.desfecho IS NULL ORDER BY v.data_abertura, v.id
 """
 SQL_PRECOS = """
-SELECT a.codigo, c.ultimo, c.ultimo_negocio_em, c.oferta_compra, c.oferta_venda,
+SELECT a.codigo, a.vencimento, a.strike AS strike_cadastro, c.ultimo, c.ultimo_negocio_em, c.oferta_compra, c.oferta_venda,
        c.volume_oferta_compra, c.volume_oferta_venda, c.intervalo_em
 FROM cotacoes.ativo a
 JOIN LATERAL (SELECT ultimo, ultimo_negocio_em, oferta_compra, oferta_venda, volume_oferta_compra,
@@ -218,7 +222,7 @@ def analisar_perna(p: dict, preco: dict | None, lotes: list[dict]) -> dict:
     return {
         **{k: p[k] for k in ("lado", "tipo", "serie", "strike", "qtd_planejada", "qtd_executada", "preco_executado",
                              "premio_indicativo")},
-        "executada": exec_ok, "entrada_fonte": "executado" if exec_ok else "planejado",
+        "vencimento": (preco or {}).get("vencimento"), "executada": exec_ok, "entrada_fonte": "executado" if exec_ok else "planejado",
         "preco_entrada": entrada, "qtd_aberta": qtd, "fluxo_entrada": fluxo_ent,
         "preco_atual": at, "preco_atual_fonte": None if at is None else ("Último negócio" if ult else "Média bid/ask"),
         "preco_atual_em": None if preco is None else (preco["ultimo_negocio_em"] if ult else preco["intervalo_em"]),
@@ -232,6 +236,8 @@ def analisar_perna(p: dict, preco: dict | None, lotes: list[dict]) -> dict:
 def analisar_estrategia(e: dict, pernas: list[dict], precos: dict, lotes: dict[int, list[dict]]) -> dict:
     legs = [analisar_perna(p, precos.get(p["serie"]), lotes.get(p["operacao_opcao_id"], [])
                            if p["operacao_opcao_id"] else []) for p in pernas]
+    for l in legs:
+        l["vencimento"] = l["vencimento"] or e["vencimento"]
     abertas = [l for l in legs if l["qtd_aberta"] > 0]
     n_exec = sum(1 for l in legs if l["executada"])
     base = "executada" if n_exec == len(legs) else "planejada" if n_exec == 0 else "mista"
