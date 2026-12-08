@@ -25,6 +25,7 @@ input,button.go{font:inherit;padding:6px 8px;border:1px solid var(--bd);border-r
 const $=s=>document.querySelector(s);
 const brl=v=>v==null?'—':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const cls=v=>v==null?'mut':(v>=0?'pos':'neg');
+const pct=(r,e,q)=>{if(r==null||!e||!q)return'';const x=Number(r)/(Number(e)*Number(q))*100;return` <span class="${cls(x)}">${x>0?'+':''}${x.toLocaleString('pt-BR',{maximumFractionDigits:1})}%</span>`;};
 const val=v=>`<span class="${cls(v)}">${brl(v)}</span>`;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let tok=sessionStorage.getItem('ptk')||'';
@@ -40,7 +41,7 @@ function aba(a){document.querySelectorAll('nav button').forEach(b=>b.classList.t
  for(const s of['abertas','ir','hist'])$('#'+s).hidden=s!=a;({abertas,ir,hist})[a]().catch(e=>$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>');}
 const hora=v=>v?esc(String(v).replace('T',' ').slice(0,16)):'—';
 function estrategia(e){const dm=e.desmonte,re=e.realizado,inf=e.informado;
- const pern=e.pernas_detalhe.map(p=>`<tr><td>${esc(p.lado)} ${esc(p.tipo)} ${esc(p.serie)}</td><td>${esc(p.vencimento)}</td><td>${p.strike??'—'}</td><td>${p.qtd_aberta}</td><td>${brl(p.preco_entrada)}<br><span class="mut">${p.entrada_fonte==='executado'?'executado':'planejado (pendente)'}</span></td><td>${brl(p.preco_atual)}<br><span class="mut">${p.preco_atual_fonte?esc(p.preco_atual_fonte)+' '+hora(p.preco_atual_em):'sem cotação'}</span></td><td>${val(p.resultado_nao_realizado)}</td><td>${p.saida.ok?brl(p.saida.preco)+' <span class="mut">'+p.saida.lado_oferta+'</span>':'<span class="mut">'+esc(p.saida.motivo||'—')+'</span>'}</td></tr>`).join('');
+ const pern=e.pernas_detalhe.map(p=>`<tr><td>${esc(p.lado)} ${esc(p.tipo)} ${esc(p.serie)}</td><td>${esc(p.vencimento)}</td><td>${p.strike??'—'}</td><td>${brl(p.preco_atual)}${pct(p.resultado_nao_realizado,p.preco_entrada,p.qtd_aberta)}<br><span class="mut">${p.preco_atual_fonte?esc(p.preco_atual_fonte)+' '+hora(p.preco_atual_em):'sem cotação'}</span></td><td>${p.qtd_aberta}</td><td>${brl(p.preco_entrada)}<br><span class="mut">${p.entrada_fonte==='executado'?'executado':'planejado (pendente)'}</span></td><td>${val(p.resultado_nao_realizado)}</td><td>${p.saida.ok?brl(p.saida.preco)+' <span class="mut">'+p.saida.lado_oferta+'</span>':'<span class="mut">'+esc(p.saida.motivo||'—')+'</span>'}</td></tr>`).join('');
  const desm=dm.disponivel?`<div>Custo líquido de saída: <b>${brl(dm.custo_liquido_saida)}</b> · Resultado pelo desmonte: ${val(dm.resultado)}${dm.captura_credito_pct!=null?` · captura do crédito inicial: ${dm.captura_credito_pct}%`:''}${dm.intervalos_diferentes?' <span class="mut">(ofertas de intervalos diferentes)</span>':''}</div>`
   :`<div class="aviso">${esc(dm.mensagem)}: ${esc(dm.pendencias.join('; '))}</div>`;
  const real=re.lotes?`<div>Realizado (encerrado, após taxas): ${val(re.resultado)}${re.sem_resultado?' <span class="mut">('+re.sem_resultado+' sem resultado apurável)</span>':''}${re.parcial?' · saldo aberto estimado: '+val(e.resultado_marcado):''}</div>`:'';
@@ -50,13 +51,13 @@ function estrategia(e){const dm=e.desmonte,re=e.realizado,inf=e.informado;
   ${desm}${real}
   <div>Informado pela corretora: ${val(inf.resultado)} <span class="mut">${inf.registrado_em?'registro atualizado em '+hora(inf.registrado_em):''}</span></div>
   ${e.encerrada_integralmente?'<div class="aviso">Estrutura integralmente encerrada.</div>':''}
-  <div class="scroll"><table><tr><th>Perna</th><th>Vencimento</th><th>Strike</th><th>Qtd aberta</th><th>Entrada</th><th>Preço atual</th><th>Resultado</th><th>Saída (ask/bid)</th></tr>${pern}</table></div></div>`;}
+  <div class="scroll"><table><tr><th>Perna</th><th>Vencimento</th><th>Strike</th><th>Preço atual</th><th>Qtd aberta</th><th>Entrada</th><th>Resultado</th><th>Saída (ask/bid)</th></tr>${pern}</table></div></div>`;}
 
 async function abertas(){const d=await api('abertas');
  let h=`<div class="card">Resultado não realizado<b>${val(d.total_nao_realizado)}</b></div>`;
- h+='<h3>Operações simples</h3><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Vencimento</th><th>Strike</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Atual</th><th>Resultado</th></tr>';
- for(const o of d.simples)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${brl(o.preco_atual)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;
- if(!d.simples.length)h+='<tr><td colspan="10" class="mut l">Nenhuma operação aberta.</td></tr>';
+ h+='<h3>Operações simples</h3><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Vencimento</th><th>Strike</th><th>Preço atual</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Resultado</th></tr>';
+ for(const o of d.simples)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${brl(o.preco_atual)}${pct(o.resultado_nao_realizado,o.premio_unitario,o.quantidade)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;
+ if(!d.simples.length)h+='<tr><td colspan="11" class="mut l">Nenhuma operação aberta.</td></tr>';
  h+='</table></div><h3>Estratégias</h3>';
  for(const e of d.estrategias)h+=estrategia(e);
  if(!d.estrategias.length)h+='<p class="mut">Nenhuma estratégia aberta.</p>';
