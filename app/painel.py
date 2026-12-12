@@ -313,7 +313,7 @@ def abertas(request: Request):
                         (ids_op, ids_op))
             for r in cur.fetchall():
                 lotes.setdefault(r["lote_origem_id"] or r["id"], []).append(r)
-        cur.execute("SELECT codigo FROM cotacoes.ativo WHERE strike IS NULL AND vencimento IS NULL")
+        cur.execute("SELECT codigo FROM cotacoes.ativo WHERE strike IS NULL")
         candidatos = [r["codigo"] for r in cur.fetchall()]
         series = {o["serie"] for o in simples} | {p["serie"] for ps in pernas.values() for p in ps} | set(candidatos)
         cur.execute(SQL_PRECOS, (list(series),)) if series else None

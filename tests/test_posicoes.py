@@ -72,3 +72,14 @@ def test_validacao_de_corpo():
     r = cli.post("/painel/api/lancamentos/acoes", json={"data": "2026-01-01", "ativo": "PETR4", "tipo": "x",
                                                          "quantidade": 1, "preco": 1})
     assert r.status_code == 422
+
+
+def test_calcular_alavancagem():
+    from decimal import Decimal as D
+    from app.posicoes import calcular_alavancagem
+    r = calcular_alavancagem({"AAA3": D(100), "BBB3": D(5)}, {}, D("500"), D("2000"))
+    assert r["status"] == "alavancado" and r["ativos_sem_cotacao"] == ["AAA3", "BBB3"]
+    assert r["capital_disponivel"] == D("500.00") and r["diferenca"] == D("-1500.00")
+    assert calcular_alavancagem({}, {}, D("1000"), D("0"))["status"] == "sem_puts"
+    assert calcular_alavancagem({}, {}, D("1000"), D("500"))["status"] == "ok"
+    assert calcular_alavancagem({}, {}, D("1000"), D("900"))["status"] == "atencao"

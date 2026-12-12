@@ -71,7 +71,7 @@ def criar_operacao(req: OperacaoOpcaoIn, request: Request):
                 r = cur.fetchone()
                 objeto, origem = (r["ativo_objeto"], "padrao") if r else (None, None)
             if objeto is not None:
-                cur.execute("SELECT 1 FROM cotacoes.ativo WHERE codigo = %s AND strike IS NULL AND vencimento IS NULL",
+                cur.execute("SELECT 1 FROM cotacoes.ativo WHERE codigo = %s AND strike IS NULL",
                             (objeto,))
                 if cur.fetchone() is None:
                     if origem == "informado":

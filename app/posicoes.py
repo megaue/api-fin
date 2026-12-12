@@ -136,10 +136,12 @@ def _inserir(request: Request, tabela: str, cols: list[str], d: dict, chave: str
         return cur.fetchone()
 
 
-def _exigir_ativo_objeto(cur, codigo: str):
-    cur.execute("SELECT 1 FROM cotacoes.ativo WHERE codigo = %s AND strike IS NULL AND vencimento IS NULL", (codigo,))
+def _garantir_ativo_objeto(cur, codigo: str):
+    """Lançamentos cadastram o ativo-objeto se ele ainda não existir (sem cotação; a transação desfaz se o lançamento falhar)."""
+    cur.execute("INSERT INTO cotacoes.ativo (codigo) VALUES (%s) ON CONFLICT (codigo) DO NOTHING", (codigo,))
+    cur.execute("SELECT 1 FROM cotacoes.ativo WHERE codigo = %s AND strike IS NULL", (codigo,))
     if cur.fetchone() is None:
-        raise HTTPException(422, f"ativo '{codigo}' não cadastrado em cotacoes.ativo (cadastre-o com cotação antes)")
+        raise HTTPException(422, f"'{codigo}' já está cadastrado como série de opção, não como ativo-objeto")
 
 
 Chave = Annotated[str | None, Header(max_length=200)]
@@ -161,7 +163,7 @@ def lancar_acao(req: AcaoIn, request: Request, idempotency_key: Chave = None):
     d = req.model_dump()
 
     def antes(cur):
-        _exigir_ativo_objeto(cur, req.ativo)
+        _garantir_ativo_objeto(cur, req.ativo)
         cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, cancelado_em "
                     "FROM cotacoes.acao_lancamento WHERE ativo = %s", (req.ativo,))
         try:  # a posição precisa continuar válida com o novo lançamento (inclusive retroativo)
@@ -186,7 +188,7 @@ class ProventoIn(BaseModel):
 def lancar_provento(req: ProventoIn, request: Request, idempotency_key: Chave = None):
     return _inserir(request, "provento", ["data", "ativo", "tipo", "valor_bruto", "ir", "observacao"],
                     req.model_dump(), idempotency_key,
-                    lambda cur: _exigir_ativo_objeto(cur, req.ativo))
+                    lambda cur: _garantir_ativo_objeto(cur, req.ativo))
 
 
 class TituloIn(BaseModel):
@@ -352,7 +354,7 @@ def _exposicao(cur) -> dict:
                     ([e["id"] for e in ests],))
         for p in cur.fetchall():
             pernas.setdefault(p["estrategia_id"], []).append(p)
-    cur.execute("SELECT codigo FROM cotacoes.ativo WHERE strike IS NULL AND vencimento IS NULL")
+    cur.execute("SELECT codigo FROM cotacoes.ativo WHERE strike IS NULL")
     candidatos = [r["codigo"] for r in cur.fetchall()]
     precos = _precos(cur, set(candidatos) | {o["serie"] for o in ops})
     abertas_ids = {o["id"] for o in ops}
@@ -401,11 +403,56 @@ def _exposicao(cur) -> dict:
     return {"ativos": ativos, "estrategias": estr, "sem_vinculo": sem, "totais": tot}
 
 
+def calcular_alavancagem(livres: dict[str, Decimal], precos: dict, rf_saldo: Decimal, notional: Decimal) -> dict:
+    """Capital disponível (ações livres a preço atual + saldo de renda fixa) x notional das puts vendidas.
+
+    cobertura_pct = capital / notional * 100; uso_pct = notional / capital * 100 (>100% = alavancado).
+    """
+    valor, sem_cotacao = _ZERO, []
+    for a, q in sorted(livres.items()):
+        if q <= 0:
+            continue
+        px = preco_atual(precos.get(a))
+        if px is None:
+            sem_cotacao.append(a)
+        else:
+            valor += Decimal(q) * px
+    capital = valor + rf_saldo
+    dif = capital - notional
+    uso = notional / capital * 100 if capital > 0 else None
+    if notional <= 0:
+        status = "sem_puts"
+    elif capital <= 0 or notional > capital:
+        status = "alavancado"
+    elif notional >= capital * Decimal("0.8"):
+        status = "atencao"
+    else:
+        status = "ok"
+    return {"acoes_livres_valor": _q(valor), "renda_fixa_saldo": _q(rf_saldo), "capital_disponivel": _q(capital),
+            "notional_puts": _q(notional), "diferenca": _q(dif),
+            "uso_pct": _q(uso) if uso is not None else None,
+            "diferenca_pct": _q(dif / notional * 100) if notional > 0 else None,
+            "status": status, "ativos_sem_cotacao": sem_cotacao}
+
+
 @router.get("/exposicao")
 def exposicao(request: Request):
     with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         d = _exposicao(cur)
-    return {**d, "ativos": list(d["ativos"].values()),
+        livres = {a: Decimal(v["livres"]) for a, v in d["ativos"].items()}
+        precos = _precos(cur, set(livres))
+        cur.execute("SELECT * FROM cotacoes.rf_titulo")
+        titulos = cur.fetchall()
+        cur.execute("SELECT * FROM cotacoes.rf_lancamento")
+        rfl = cur.fetchall()
+    rf_saldo = sum((r["saldo"] for r in resumo_rf(titulos, rfl)), _ZERO)
+    alav = calcular_alavancagem(livres, precos, rf_saldo, Decimal(d["totais"]["notional_puts"]))
+    ativos = []
+    for v in d["ativos"].values():
+        px = preco_atual(precos.get(v["ativo"]))
+        ativos.append({**v, "preco_atual": px,
+                       "valor_livre": _q(Decimal(v["livres"]) * px) if px is not None else None})
+    return {**d, "ativos": ativos, "alavancagem": alav,
             "aviso": "Estimativa gerencial; a garantia exigida pela corretora/B3 não é calculada aqui. "
                      "Operação sem ativo vinculado não conta como coberta."}
 
@@ -419,7 +466,7 @@ class VinculoIn(BaseModel):
 @router.post("/exposicao/vinculo")
 def vincular(req: VinculoIn, request: Request):
     with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        _exigir_ativo_objeto(cur, req.ativo_objeto)
+        _garantir_ativo_objeto(cur, req.ativo_objeto)
         cur.execute("UPDATE cotacoes.operacao_opcao SET ativo_objeto = %s, ativo_objeto_origem = 'confirmado' "
                     "WHERE id = %s RETURNING id, serie, ativo_objeto, ativo_objeto_origem",
                     (req.ativo_objeto, req.operacao_id))
