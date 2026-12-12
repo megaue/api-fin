@@ -159,6 +159,18 @@ WHERE a.codigo = ANY(%s)
 """
 
 
+def subjacente(serie: str, strike, candidatos: list[str], precos: dict, objeto: str | None = None) -> dict:
+    """Ativo-objeto da série (explícito, ou pelo prefixo de 4 letras; havendo mais de um, o de preço mais próximo
+    do strike), seu preço atual e a variação percentual em relação ao strike."""
+    cands = [objeto] if objeto else [c for c in candidatos if c[:4] == serie[:4]]
+    cands = [c for c in cands if preco_atual(precos.get(c)) is not None]
+    if strike is not None and len(cands) > 1:
+        cands.sort(key=lambda c: abs(preco_atual(precos[c]) - _dec(strike)))
+    px = preco_atual(precos[cands[0]]) if cands else None
+    var = _q((px / _dec(strike) - 1) * 100) if px is not None and strike else None
+    return {"ativo_objeto": cands[0] if cands else objeto, "preco_ativo": px, "var_ativo_strike_pct": var}
+
+
 def preco_atual(p: dict | None) -> Decimal | None:
     if not p:
         return None
@@ -301,7 +313,9 @@ def abertas(request: Request):
                         (ids_op, ids_op))
             for r in cur.fetchall():
                 lotes.setdefault(r["lote_origem_id"] or r["id"], []).append(r)
-        series = {o["serie"] for o in simples} | {p["serie"] for ps in pernas.values() for p in ps}
+        cur.execute("SELECT codigo FROM cotacoes.ativo WHERE strike IS NULL AND vencimento IS NULL")
+        candidatos = [r["codigo"] for r in cur.fetchall()]
+        series = {o["serie"] for o in simples} | {p["serie"] for ps in pernas.values() for p in ps} | set(candidatos)
         cur.execute(SQL_PRECOS, (list(series),)) if series else None
         precos = {r["codigo"]: r for r in cur.fetchall()} if series else {}
 
@@ -312,8 +326,13 @@ def abertas(request: Request):
         at = preco_atual(pr)
         itens_simples.append({**o, "preco_atual": at, "cotacao_em": pr["intervalo_em"] if pr else None,
                               "resultado_nao_realizado": marcar(o["lado"], o["quantidade"], o["premio_unitario"], at),
-                              "em_estrategia": o["id"] in ja_em_estrategia})
+                              "em_estrategia": o["id"] in ja_em_estrategia,
+                              **subjacente(o["serie"], o["strike"], candidatos, precos)})
     itens_est = [analisar_estrategia(e, pernas.get(e["id"], []), precos, lotes) for e in ests]
+    for ie in itens_est:
+        for l in ie["pernas_detalhe"]:
+            l |= subjacente(l["serie"], l["strike"] if l["strike"] is not None else precos.get(l["serie"], {}).get("strike_cadastro"),
+                            candidatos, precos, ie["ativo_objeto"])
     soma = sum([i["resultado_nao_realizado"] for i in itens_simples if i["resultado_nao_realizado"] is not None
                 and not i["em_estrategia"]] +
                [i["resultado_marcado"] for i in itens_est if i["resultado_marcado"] is not None], Decimal(0))
