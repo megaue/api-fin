@@ -1,0 +1,74 @@
+from datetime import date
+from decimal import Decimal as D
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.posicoes import exposicao_ativos, posicao_acoes, resumo_rf
+
+
+def L(i, d, t, q, p, tx=0, canc=None, ativo="PETR4"):
+    return {"id": i, "data": date.fromisoformat(d), "ativo": ativo, "tipo": t, "quantidade": D(q), "preco": D(p),
+            "taxas": D(tx), "cancelado_em": canc}
+
+
+def test_preco_medio_e_realizado():
+    p = posicao_acoes([L(1, "2026-01-01", "saldo_inicial", 100, 10), L(2, "2026-01-02", "compra", 100, 20),
+                       L(3, "2026-01-03", "venda", 50, 30, 5)])["PETR4"]
+    assert p["quantidade"] == 150 and p["preco_medio"] == 15
+    assert p["realizado"] == D(50) * 15 - 5
+
+
+def test_venda_acima_da_posicao_e_cancelado_ignorado():
+    with pytest.raises(ValueError):
+        posicao_acoes([L(1, "2026-01-01", "compra", 100, 10), L(2, "2026-01-02", "venda", 200, 10)])
+    p = posicao_acoes([L(1, "2026-01-01", "compra", 100, 10), L(2, "2026-01-02", "compra", 100, 99, canc=1)])
+    assert p["PETR4"]["quantidade"] == 100
+
+
+def test_rf_resumo():
+    t = [{"id": 1, "nome": "CDB"}]
+    ls = [{"titulo_id": 1, "tipo": "aporte", "valor_bruto": D(1000), "ir_iof": D(0)},
+          {"titulo_id": 1, "tipo": "ganho", "valor_bruto": D(100), "ir_iof": D(15)},
+          {"titulo_id": 1, "tipo": "resgate", "valor_bruto": D(200), "ir_iof": D(0)},
+          {"titulo_id": 1, "tipo": "ganho", "valor_bruto": D(999), "ir_iof": D(0), "cancelado_em": 1}]
+    r = resumo_rf(t, ls)[0]
+    assert r["saldo"] == 900 and r["rentabilidade_bruta_pct"] == 10 and r["ganhos_liquidos"] == 85
+
+
+def c(a, q, k, v="2026-12-18"):
+    return {"ativo": a, "qtd": D(q), "strike": D(k), "vencimento": date.fromisoformat(v)}
+
+
+def test_exposicao_comprometidas_livres_descobertas():
+    r = exposicao_ativos({"PETR4": D(500)}, [c("PETR4", 300, 40)], [], [])["PETR4"]
+    assert (r["comprometidas"], r["livres"], r["descobertas"]) == (300, 200, 0)
+    r = exposicao_ativos({"PETR4": D(100)}, [c("PETR4", 300, 40)], [], [])["PETR4"]
+    assert (r["comprometidas"], r["livres"], r["descobertas"]) == (100, 0, 200)
+
+
+def test_call_comprada_protege_excedente():
+    r = exposicao_ativos({}, [c("VALE3", 100, 70)], [c("VALE3", 100, 65)], [])["VALE3"]
+    assert r["protegidas_por_call_comprada"] == 100 and r["descobertas"] == 0
+    r = exposicao_ativos({}, [c("VALE3", 100, 70)], [c("VALE3", 100, 75)], [])["VALE3"]
+    assert r["descobertas"] == 100  # strike maior não protege
+
+
+def test_notional_puts():
+    r = exposicao_ativos({}, [], [], [{"ativo": "PETR4", "qtd": D(200), "strike": D(30), "premio": D(1)}])["PETR4"]
+    assert r["notional_puts"] == 6000 and r["preco_medio_efetivo_puts"] == 29
+
+
+def test_rotas_exigem_token():
+    cli = TestClient(app)
+    for m, u in [("get", "/painel/api/posicoes"), ("get", "/painel/api/exposicao"),
+                 ("post", "/painel/api/lancamentos/acoes"), ("get", "/painel/api/lancamentos/rf")]:
+        assert getattr(cli, m)(u).status_code == 401
+
+
+def test_validacao_de_corpo():
+    cli = TestClient(app, headers={"Authorization": "Bearer painel-teste"})
+    r = cli.post("/painel/api/lancamentos/acoes", json={"data": "2026-01-01", "ativo": "PETR4", "tipo": "x",
+                                                         "quantidade": 1, "preco": 1})
+    assert r.status_code == 422

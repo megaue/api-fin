@@ -8,6 +8,7 @@ from .analises import router as analises_router
 from .encerramento import router as encerramento_router
 from .opcoes import router as opcoes_router
 from .painel import pagina as painel_pagina, router as painel_router
+from .posicoes import router as posicoes_router
 from .config import settings
 from .schemas import CotacaoRequest, CotacaoResponse
 from .service import consultar, resolver_periodo
@@ -49,6 +50,7 @@ app.include_router(opcoes_router)
 app.include_router(encerramento_router)
 app.include_router(painel_pagina)
 app.include_router(painel_router)
+app.include_router(posicoes_router)
 
 
 @app.get("/health")

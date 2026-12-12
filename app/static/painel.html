@@ -19,8 +19,8 @@ input,button.go{font:inherit;padding:6px 8px;border:1px solid var(--bd);border-r
 <input id="tk" type="password" autocomplete="off" style="width:100%;box-sizing:border-box"><p><button class="go" id="entrar">Entrar</button></p><p id="erro"></p></div>
 <div id="app" hidden>
 <h1>Painel de opções <button class="go" id="sair" style="float:right">Sair</button></h1>
-<nav><button data-a="abertas" class="on">Operações abertas</button><button data-a="ir">Imposto de renda</button><button data-a="hist">Histórico</button></nav>
-<section id="abertas"></section><section id="ir" hidden></section><section id="hist" hidden></section></div>
+<nav><button data-a="abertas" class="on">Operações abertas</button><button data-a="ir">Imposto de renda</button><button data-a="hist">Histórico</button><button data-a="pos">Posições</button><button data-a="expo">Exposição</button><button data-a="lanc">Lançamentos</button></nav>
+<section id="abertas"></section><section id="ir" hidden></section><section id="hist" hidden></section><section id="pos" hidden></section><section id="expo" hidden></section><section id="lanc" hidden></section></div>
 <script>
 const $=s=>document.querySelector(s);
 const brl=v=>v==null?'—':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -33,13 +33,17 @@ let tok=sessionStorage.getItem('ptk')||'';
 async function api(p){const r=await fetch('/painel/api/'+p,{headers:{Authorization:'Bearer '+tok}});
  if(r.status==401||r.status==503){sessionStorage.removeItem('ptk');tok='';mostrar();throw new Error(r.status==503?'painel desativado':'token inválido');}
  if(!r.ok)throw new Error('erro '+r.status);return r.json();}
+async function post(p,corpo,chave){const h={Authorization:'Bearer '+tok,'Content-Type':'application/json'};if(chave)h['Idempotency-Key']=chave;
+ const r=await fetch('/painel/api/'+p,{method:'POST',headers:h,body:JSON.stringify(corpo)});
+ if(r.status==401||r.status==503){sessionStorage.removeItem('ptk');tok='';mostrar();throw new Error('token inválido');}
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof j.detail==='string'?j.detail:'erro '+r.status+' (confira os campos)');return j;}
 function mostrar(){$('#login').hidden=!!tok;$('#app').hidden=!tok;if(tok)aba('abertas');}
 $('#entrar').onclick=async()=>{tok=$('#tk').value.trim();$('#tk').value='';$('#erro').textContent='';
  try{await api('historico');sessionStorage.setItem('ptk',tok);mostrar();}catch(e){$('#erro').textContent=e.message;tok='';}};
 $('#sair').onclick=()=>{sessionStorage.removeItem('ptk');tok='';mostrar();};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>aba(b.dataset.a));
 function aba(a){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.a==a));
- for(const s of['abertas','ir','hist'])$('#'+s).hidden=s!=a;({abertas,ir,hist})[a]().catch(e=>$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>');}
+ for(const s of['abertas','ir','hist','pos','expo','lanc'])$('#'+s).hidden=s!=a;({abertas,ir,hist,pos,expo,lanc})[a]().catch(e=>$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>');}
 const hora=v=>v?esc(String(v).replace('T',' ').slice(0,16)):'—';
 function estrategia(e){const dm=e.desmonte,re=e.realizado,inf=e.informado;
  const pern=e.pernas_detalhe.map(p=>`<tr><td>${esc(p.lado)} ${esc(p.tipo)} ${esc(p.serie)}</td><td>${esc(p.vencimento)}</td><td>${p.strike??'—'}</td><td>${brl(p.preco_ativo)}${pctv(p.var_ativo_strike_pct)}</td><td>${brl(p.preco_atual)}${pct(p.resultado_nao_realizado,p.preco_entrada,p.qtd_aberta)}<br><span class="mut">${p.preco_atual_fonte?esc(p.preco_atual_fonte)+' '+hora(p.preco_atual_em):'sem cotação'}</span></td><td>${p.qtd_aberta}</td><td>${brl(p.preco_entrada)}<br><span class="mut">${p.entrada_fonte==='executado'?'executado':'planejado (pendente)'}</span></td><td>${val(p.resultado_nao_realizado)}</td><td>${p.saida.ok?brl(p.saida.preco)+' <span class="mut">'+p.saida.lado_oferta+'</span>':'<span class="mut">'+esc(p.saida.motivo||'—')+'</span>'}</td></tr>`).join('');
@@ -101,5 +105,53 @@ async function hist(){const d=(await api('historico')).meses;
   for(const o of x.operacoes)h+=`<tr><td>${esc(o.serie)} ${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${esc(o.regime)}</td><td>${esc(o.desfecho)}</td><td>${esc(o.data_desfecho)}</td><td>${o.quantidade}</td><td>${val(o.resultado_tributavel)}</td></tr>`;
   h+='</table></div>';}
  $('#hist').innerHTML=h;}
+const num=v=>v==null?'—':Number(v).toLocaleString('pt-BR',{maximumFractionDigits:4});
+async function pos(){const d=await api('posicoes'),t=d.total_acoes,r=d.total_rf;
+ let h=`<div class="card">Ações a mercado<b>${brl(t.valor_atual)}</b></div><div class="card">Custo<b>${brl(t.custo)}</b></div><div class="card">Realizado<b>${val(t.realizado)}</b></div><div class="card">Proventos líq.<b>${brl(t.proventos_liquidos)}</b></div>
+ <div class="card">Renda fixa (saldo)<b>${brl(r.saldo)}</b></div><div class="card">Ganhos RF<b>${val(r.ganhos_brutos)}</b></div>
+ <h3>Ações</h3><div class="scroll"><table><tr><th>Ativo</th><th>Qtd</th><th>PM</th><th>Preço atual</th><th>Valor</th><th>Resultado</th><th>Realizado</th><th>Proventos</th><th>Comprom.</th><th>Livres</th><th>Descobertas</th></tr>`;
+ for(const a of d.acoes)h+=`<tr><td>${esc(a.ativo)}</td><td>${num(a.quantidade)}</td><td>${brl(a.preco_medio)}</td><td>${brl(a.preco_atual)}</td><td>${brl(a.valor_atual)}</td><td>${val(a.resultado_nao_realizado)}${pctv(a.resultado_pct)}</td><td>${val(a.resultado_realizado)}</td><td>${brl(a.proventos_liquidos)}</td><td>${num(a.comprometidas)}</td><td>${num(a.livres)}</td><td class="${+a.descobertas>0?'neg':''}">${num(a.descobertas)}</td></tr>`;
+ if(!d.acoes.length)h+='<tr><td colspan="11" class="mut l">Sem posições. Lance um saldo inicial na aba Lançamentos.</td></tr>';
+ h+='</table></div><h3>Renda fixa</h3><div class="scroll"><table><tr><th>Título</th><th>Vencimento</th><th>Aportado</th><th>Ganhos brutos</th><th>IR/IOF</th><th>Resgates</th><th>Saldo</th><th>Rentab. bruta</th><th>Rentab. líquida</th></tr>';
+ for(const x of d.renda_fixa)h+=`<tr><td>${esc(x.nome)}${x.ativo?'':' <span class="mut">(inativo)</span>'}</td><td>${esc(x.vencimento)}</td><td>${brl(x.aportado)}</td><td>${val(x.ganhos_brutos)}</td><td>${brl(x.ir_iof)}</td><td>${brl(x.resgates)}</td><td>${brl(x.saldo)}</td><td>${pctv(x.rentabilidade_bruta_pct)||'—'}</td><td>${pctv(x.rentabilidade_liquida_pct)||'—'}</td></tr>`;
+ if(!d.renda_fixa.length)h+='<tr><td colspan="9" class="mut l">Nenhum título cadastrado.</td></tr>';
+ $('#pos').innerHTML=h+`</table></div><p class="aviso">${esc(d.aviso)}</p>`;}
+async function expo(){const d=await api('exposicao'),t=d.totais;
+ let h=`<div class="card">Notional das puts vendidas<b>${brl(t.notional_puts)}</b></div><div class="card">Risco máx. das estratégias<b>${brl(t.risco_maximo_estrategias)}</b></div><div class="card">Calls descobertas<b class="${+t.descobertas>0?'neg':''}">${num(t.descobertas)}</b></div>`;
+ if(+t.descobertas>0)h+=`<p class="neg"><b>Atenção:</b> há calls vendidas sem ações nem call comprada de proteção.</p>`;
+ h+='<h3>Por ativo</h3><div class="scroll"><table><tr><th>Ativo</th><th>Em carteira</th><th>Calls vendidas</th><th>Comprometidas</th><th>Livres</th><th>Protegidas (call comprada)</th><th>Descobertas</th><th>Puts vendidas</th><th>Notional puts</th><th>PM efetivo puts</th></tr>';
+ for(const a of d.ativos)h+=`<tr><td>${esc(a.ativo)}</td><td>${num(a.em_carteira)}</td><td>${num(a.calls_vendidas)}</td><td>${num(a.comprometidas)}</td><td>${num(a.livres)}</td><td>${num(a.protegidas_por_call_comprada)}</td><td class="${+a.descobertas>0?'neg':''}">${num(a.descobertas)}</td><td>${num(a.puts_vendidas_qtd)}</td><td>${brl(a.notional_puts)}</td><td>${brl(a.preco_medio_efetivo_puts)}</td></tr>`;
+ if(!d.ativos.length)h+='<tr><td colspan="10" class="mut l">Sem exposição.</td></tr>';
+ h+='</table></div><h3>Estratégias abertas</h3><div class="scroll"><table><tr><th>Estratégia</th><th>Ativo</th><th>Vencimento</th><th>Pernas exec.</th><th>Crédito</th><th>Risco máx.</th><th>Garantia</th></tr>';
+ for(const e of d.estrategias)h+=`<tr><td>${esc(e.nome)}</td><td>${esc(e.ativo_objeto)}</td><td>${esc(e.vencimento)}</td><td>${e.pernas_executadas}/${e.pernas}</td><td>${brl(e.credito_total)}</td><td>${brl(e.risco_maximo)}</td><td class="mut">${esc(e.garantia)}</td></tr>`;
+ h+='</table></div>';
+ if(d.sem_vinculo.length){h+='<h3 class="neg">Sem ativo vinculado (não contam como cobertas)</h3><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Qtd</th><th>Strike</th><th>Vencimento</th><th>Ativo-objeto</th><th></th></tr>';
+  for(const o of d.sem_vinculo)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)} #${o.id}</td><td>${esc(o.lado)}</td><td>${num(o.quantidade)}</td><td>${o.strike??'—'}</td><td>${esc(o.vencimento)}</td><td><input size="8" id="v${o.id}" value="${esc(o.sugestao_inferida||'')}" placeholder="ex.: PETR4"></td><td><button class="go" data-v="${o.id}">Confirmar vínculo</button></td></tr>`;
+  h+='</table></div>';}
+ $('#expo').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;
+ document.querySelectorAll('#expo [data-v]').forEach(b=>b.onclick=async()=>{try{await post('exposicao/vinculo',{operacao_id:+b.dataset.v,ativo_objeto:$('#v'+b.dataset.v).value.trim()});expo();}catch(e){alert(e.message);}});}
+const hoje=()=>new Date().toISOString().slice(0,10);
+function campo(n,l,t='text',x=''){return `<label>${l} <input name="${n}" type="${t}" ${x}></label> `;}
+function sel(n,l,o){return `<label>${l} <select name="${n}">${o.map(v=>Array.isArray(v)?`<option value="${v[0]}">${esc(v[1])}</option>`:`<option>${v}</option>`).join('')}</select></label> `;}
+function formulario(id,corpo,rota,conv,depois){return `<form id="${id}" style="margin:8px 0 16px">${corpo} <button class="go">Lançar</button> <span class="neg" id="${id}e"></span></form>`;}
+function ligar(id,rota,conv){const f=$('#'+id);let chave=crypto.randomUUID();
+ f.onsubmit=async ev=>{ev.preventDefault();$('#'+id+'e').textContent='';const o=Object.fromEntries(new FormData(f));
+  for(const k in o)if(o[k]==='')delete o[k];try{await post(rota,conv(o),chave);chave=crypto.randomUUID();lanc();}catch(e){$('#'+id+'e').textContent=e.message;}};}
+function cancelavel(tipo,x){return x.cancelado_em?`<span class="mut">cancelado: ${esc(x.motivo_cancelamento)}</span>`:`<button class="go" data-c="${tipo}/${x.id}">Cancelar</button>`;}
+async function lanc(){const [a,p,r,t]=await Promise.all([api('lancamentos/acoes?cancelados=true'),api('lancamentos/proventos?cancelados=true'),api('lancamentos/rf?cancelados=true'),api('rf/titulos')]);
+ const nomes=Object.fromEntries(t.itens.map(x=>[x.id,x.nome])),nm=o=>{for(const k of['quantidade','preco','taxas','valor_bruto','ir','ir_iof','titulo_id'])if(k in o)o[k]=+o[k];return o;};
+ let h='<h3>Ações</h3>'+formulario('fa',campo('data','Data','date',`value="${hoje()}" required`)+campo('ativo','Ativo','text','size="8" required')+sel('tipo','Tipo',[['saldo_inicial','Saldo inicial'],['compra','Compra'],['venda','Venda']])+campo('quantidade','Qtd','number','step="any" min="0" required')+campo('preco','Preço','number','step="any" min="0" required')+campo('taxas','Taxas','number','step="any" min="0"'));
+ h+='<div class="scroll"><table><tr><th>Data</th><th>Ativo</th><th>Tipo</th><th>Qtd</th><th>Preço</th><th>Taxas</th><th></th></tr>';
+ for(const x of a.itens)h+=`<tr class="${x.cancelado_em?'mut':''}"><td>${esc(x.data)}</td><td>${esc(x.ativo)}</td><td>${esc(x.tipo)}</td><td>${num(x.quantidade)}</td><td>${brl(x.preco)}</td><td>${brl(x.taxas)}</td><td>${cancelavel('acoes',x)}</td></tr>`;
+ h+='</table></div><h3>Renda fixa</h3>'+formulario('ft',campo('nome','Novo título','text','required')+campo('emissor','Emissor')+campo('indexador','Indexador')+campo('taxa','Taxa')+campo('vencimento','Vencimento','date'));
+ h+=formulario('fr',sel('titulo_id','Título',t.itens.filter(x=>x.ativo).map(x=>[x.id,x.nome]))+campo('data','Data','date',`value="${hoje()}" required`)+sel('tipo','Tipo',[['aporte','Aporte'],['ganho','Ganho'],['resgate','Resgate']])+campo('valor_bruto','Valor bruto','number','step="any" min="0" required')+campo('ir_iof','IR/IOF','number','step="any" min="0"'));
+ h+='<div class="scroll"><table><tr><th>Data</th><th>Título</th><th>Tipo</th><th>Bruto</th><th>IR/IOF</th><th></th></tr>';
+ for(const x of r.itens)h+=`<tr class="${x.cancelado_em?'mut':''}"><td>${esc(x.data)}</td><td>${esc(nomes[x.titulo_id])}</td><td>${esc(x.tipo)}</td><td>${brl(x.valor_bruto)}</td><td>${brl(x.ir_iof)}</td><td>${cancelavel('rf',x)}</td></tr>`;
+ h+='</table></div><h3>Proventos</h3>'+formulario('fp',campo('data','Data','date',`value="${hoje()}" required`)+campo('ativo','Ativo','text','size="8" required')+sel('tipo','Tipo',[['dividendo','Dividendo'],['jcp','JCP'],['aluguel','Aluguel']])+campo('valor_bruto','Bruto','number','step="any" min="0" required')+campo('ir','IR','number','step="any" min="0"'));
+ h+='<div class="scroll"><table><tr><th>Data</th><th>Ativo</th><th>Tipo</th><th>Bruto</th><th>IR</th><th></th></tr>';
+ for(const x of p.itens)h+=`<tr class="${x.cancelado_em?'mut':''}"><td>${esc(x.data)}</td><td>${esc(x.ativo)}</td><td>${esc(x.tipo)}</td><td>${brl(x.valor_bruto)}</td><td>${brl(x.ir)}</td><td>${cancelavel('proventos',x)}</td></tr>`;
+ $('#lanc').innerHTML=h+'</table></div><p class="aviso">Lançamentos não são apagados: em caso de erro, cancele (fica registrado) e lance de novo. O ativo precisa estar cadastrado com cotação.</p>';
+ ligar('fa','lancamentos/acoes',nm);ligar('ft','rf/titulos',o=>o);ligar('fr','lancamentos/rf',nm);ligar('fp','lancamentos/proventos',nm);
+ document.querySelectorAll('#lanc [data-c]').forEach(b=>b.onclick=async()=>{const m=prompt('Motivo do cancelamento:');if(!m)return;try{await post('lancamentos/'+b.dataset.c+'/cancelar',{motivo:m});lanc();}catch(e){alert(e.message);}});}
 mostrar();
 </script></body></html>

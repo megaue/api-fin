@@ -37,8 +37,9 @@ class OperacaoOpcaoIn(BaseModel):
     strike: Decimal | None = Field(default=None, ge=0)
     taxas_totais: Decimal | None = Field(default=None, ge=0)
     custo_fiscal_acoes: Decimal | None = None
+    ativo_objeto: str | None = Field(default=None, pattern=_SERIE, max_length=20)
 
-    _up = field_validator("serie", "tipo", mode="before")(_upper)
+    _up = field_validator("serie", "tipo", "ativo_objeto", mode="before")(_upper)
 
     @model_validator(mode="after")
     def _regras(self):
@@ -55,17 +56,31 @@ class OperacaoOpcaoIn(BaseModel):
 
 _COLS_OP = ("lado, data_abertura, data_desfecho, serie, tipo, regime, desfecho, quantidade, premio_unitario, "
             "preco_encerramento_unitario, strike, taxas_totais, custo_fiscal_acoes")
+_COLS_INS = _COLS_OP + ", ativo_objeto, ativo_objeto_origem"
 
 
 @router.post("/operacoes", status_code=201,
              responses={409: {"description": "Operação já cadastrada (lado, data_abertura, serie, tipo, regime, quantidade)"}})
 def criar_operacao(req: OperacaoOpcaoIn, request: Request):
     valores = [getattr(req, c.strip()) for c in _COLS_OP.split(",")]
-    marcas = ", ".join(["%s"] * len(valores))
     try:
         with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            objeto, origem = req.ativo_objeto, "informado" if req.ativo_objeto else None
+            if objeto is None:  # padrão por raiz (PETR -> PETR4), se cadastrado
+                cur.execute("SELECT ativo_objeto FROM cotacoes.raiz_ativo WHERE raiz = %s", (req.serie[:4],))
+                r = cur.fetchone()
+                objeto, origem = (r["ativo_objeto"], "padrao") if r else (None, None)
+            if objeto is not None:
+                cur.execute("SELECT 1 FROM cotacoes.ativo WHERE codigo = %s AND strike IS NULL AND vencimento IS NULL",
+                            (objeto,))
+                if cur.fetchone() is None:
+                    if origem == "informado":
+                        raise HTTPException(422, f"ativo_objeto '{objeto}' não cadastrado em cotacoes.ativo como ativo-objeto")
+                    objeto, origem = None, None  # padrão ainda sem cadastro: segue sem vínculo
+            valores += [objeto, origem]
+            marcas = ", ".join(["%s"] * len(valores))
             cur.execute(
-                f"INSERT INTO cotacoes.operacao_opcao ({_COLS_OP}) VALUES ({marcas}) RETURNING id", valores)
+                f"INSERT INTO cotacoes.operacao_opcao ({_COLS_INS}) VALUES ({marcas}) RETURNING id", valores)
             id_ = cur.fetchone()["id"]
     except pgerr.UniqueViolation:
         raise HTTPException(409, "operação já cadastrada para este lote")

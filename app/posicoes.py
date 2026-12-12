@@ -1,0 +1,429 @@
+"""Posições (ações, renda fixa, proventos) e exposição das opções, no painel.
+
+Mesma autenticação do painel (PAINEL_TOKEN). Lançamentos nunca são apagados: erro = cancelamento.
+Valores de garantia/margem NÃO são calculados aqui (fase 3); o risco máximo das estratégias é indicativo.
+"""
+import hashlib
+import json
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from psycopg import errors as pgerr
+from psycopg.rows import dict_row
+from pydantic import BaseModel, Field, field_validator
+
+from .painel import SQL_PRECOS, _q, autenticar_painel, preco_atual, subjacente
+
+router = APIRouter(prefix="/painel/api", tags=["painel-posicoes"], dependencies=[Depends(autenticar_painel)])
+
+_COD = r"^[A-Za-z0-9]+$"
+_ZERO = Decimal(0)
+
+
+def _up(v):
+    return v.upper() if isinstance(v, str) else v
+
+
+# ---------- cálculo (funções puras) ----------
+def posicao_acoes(lancs: list[dict]) -> dict[str, dict]:
+    """Preço médio ponderado por ativo. Compra/saldo inicial somam (taxas entram no custo); venda não altera o PM
+    e realiza (preço − PM) × qtd − taxas. Lançamentos cancelados são ignorados. Venda acima da posição → ValueError."""
+    pos: dict[str, dict] = {}
+    for l in sorted((x for x in lancs if not x.get("cancelado_em")), key=lambda x: (x["data"], x["id"])):
+        p = pos.setdefault(l["ativo"], {"quantidade": _ZERO, "preco_medio": _ZERO, "custo": _ZERO,
+                                        "realizado": _ZERO})
+        q, pr, tx = Decimal(l["quantidade"]), Decimal(l["preco"]), Decimal(l.get("taxas") or 0)
+        if l["tipo"] == "venda":
+            if q > p["quantidade"]:
+                raise ValueError(f"venda de {q} {l['ativo']} excede a posição ({p['quantidade']}) em {l['data']}")
+            p["realizado"] += (pr - p["preco_medio"]) * q - tx
+            p["quantidade"] -= q
+        else:
+            novo = p["quantidade"] + q
+            p["preco_medio"] = (p["quantidade"] * p["preco_medio"] + q * pr + tx) / novo
+            p["quantidade"] = novo
+        p["custo"] = p["quantidade"] * p["preco_medio"]
+    return pos
+
+
+def resumo_rf(titulos: list[dict], lancs: list[dict]) -> list[dict]:
+    """Por título: aportado, ganhos, resgates, saldo (= aportes + ganhos − resgates) e rentabilidade (ganho/aportes)."""
+    out = []
+    for t in titulos:
+        ls = [l for l in lancs if l["titulo_id"] == t["id"] and not l.get("cancelado_em")]
+        s = lambda tp, c="valor_bruto": sum((Decimal(l[c]) for l in ls if l["tipo"] == tp), _ZERO)
+        ap, ga, re_ = s("aporte"), s("ganho"), s("resgate")
+        imp = sum((Decimal(l["ir_iof"]) for l in ls), _ZERO)
+        out.append({**t, "aportado": ap, "ganhos_brutos": ga, "resgates": re_, "ir_iof": imp,
+                    "ganhos_liquidos": ga - imp, "saldo": ap + ga - re_,
+                    "rentabilidade_bruta_pct": _q(ga / ap * 100) if ap else None,
+                    "rentabilidade_liquida_pct": _q((ga - imp) / ap * 100) if ap else None})
+    return out
+
+
+def exposicao_ativos(carteira: dict[str, Decimal], calls_vendidas: list[dict], calls_compradas: list[dict],
+                     puts_vendidas: list[dict]) -> dict:
+    """Por ativo-objeto vinculado. calls_*: {ativo, qtd, strike, vencimento}; puts: {ativo, qtd, strike, premio}.
+
+    comprometidas = min(calls vendidas, ações); livres = ações − comprometidas.
+    O excedente de calls vendidas é coberto (protegido) por call comprada com strike <= ao da vendida e
+    vencimento >= ao dela; o que sobrar é DESCOBERTO.
+    """
+    ativos = set(carteira) | {c["ativo"] for c in calls_vendidas} | {p["ativo"] for p in puts_vendidas}
+    res = {}
+    for a in sorted(ativos):
+        cart = Decimal(carteira.get(a, 0))
+        shorts = sorted((dict(c, resta=Decimal(c["qtd"])) for c in calls_vendidas if c["ativo"] == a),
+                        key=lambda c: (c["vencimento"] or date.max, c["strike"] or _ZERO))
+        total = sum((c["resta"] for c in shorts), _ZERO)
+        comprom = min(total, cart)
+        excedente = total - comprom
+        longs = [dict(c, resta=Decimal(c["qtd"])) for c in calls_compradas if c["ativo"] == a]
+        protegidas, falta = _ZERO, excedente
+        for s in reversed(shorts):  # o excedente recai sobre as últimas vendidas
+            if falta <= 0:
+                break
+            parte = min(s["resta"], falta)
+            for lg in longs:
+                if parte <= 0:
+                    break
+                if (lg["strike"] is not None and s["strike"] is not None and lg["strike"] <= s["strike"]
+                        and (lg["vencimento"] or date.min) >= (s["vencimento"] or date.min) and lg["resta"] > 0):
+                    u = min(parte, lg["resta"])
+                    lg["resta"] -= u
+                    parte -= u
+                    protegidas += u
+            falta -= min(s["resta"], falta)
+        puts = [p for p in puts_vendidas if p["ativo"] == a]
+        notional = sum((Decimal(p["strike"]) * Decimal(p["qtd"]) for p in puts if p["strike"] is not None), _ZERO)
+        qp = sum((Decimal(p["qtd"]) for p in puts if p["strike"] is not None), _ZERO)
+        efet = sum(((Decimal(p["strike"]) - Decimal(p["premio"] or 0)) * Decimal(p["qtd"])
+                    for p in puts if p["strike"] is not None), _ZERO)
+        res[a] = {"ativo": a, "em_carteira": cart, "calls_vendidas": total, "comprometidas": comprom,
+                  "livres": cart - comprom, "protegidas_por_call_comprada": protegidas,
+                  "descobertas": excedente - protegidas, "puts_vendidas_qtd": qp,
+                  "notional_puts": _q(notional), "preco_medio_efetivo_puts": _q(efet / qp) if qp else None}
+    return res
+
+
+# ---------- escrita ----------
+def _hash(d: dict) -> str:
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _inserir(request: Request, tabela: str, cols: list[str], d: dict, chave: str | None, antes=None) -> dict:
+    """INSERT idempotente: mesma chave+conteúdo devolve o lançamento existente; conteúdo diferente → 409."""
+    h = _hash(d)
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        if chave:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"{tabela}:{chave}",))
+            cur.execute(f"SELECT * FROM cotacoes.{tabela} WHERE idempotency_key = %s", (chave,))
+            previo = cur.fetchone()
+            if previo:
+                if previo["hash_conteudo"] != h:
+                    raise HTTPException(409, "Idempotency-Key já utilizada com conteúdo diferente")
+                return previo
+        if antes:
+            antes(cur)
+        todas = [*cols, "idempotency_key", "hash_conteudo"]
+        try:
+            cur.execute(f"INSERT INTO cotacoes.{tabela} ({', '.join(todas)}) VALUES ({', '.join(['%s'] * len(todas))}) "
+                        "RETURNING *", [*(d[c] for c in cols), chave, h])
+        except pgerr.UniqueViolation:
+            raise HTTPException(409, "lançamento já existente")
+        return cur.fetchone()
+
+
+def _exigir_ativo_objeto(cur, codigo: str):
+    cur.execute("SELECT 1 FROM cotacoes.ativo WHERE codigo = %s AND strike IS NULL AND vencimento IS NULL", (codigo,))
+    if cur.fetchone() is None:
+        raise HTTPException(422, f"ativo '{codigo}' não cadastrado em cotacoes.ativo (cadastre-o com cotação antes)")
+
+
+Chave = Annotated[str | None, Header(max_length=200)]
+
+
+class AcaoIn(BaseModel):
+    data: date
+    ativo: str = Field(pattern=_COD, max_length=20)
+    tipo: Literal["saldo_inicial", "compra", "venda"]
+    quantidade: Decimal = Field(gt=0)
+    preco: Decimal = Field(ge=0)
+    taxas: Decimal = Field(default=_ZERO, ge=0)
+    observacao: str | None = None
+    _u = field_validator("ativo", mode="before")(_up)
+
+
+@router.post("/lancamentos/acoes", status_code=201)
+def lancar_acao(req: AcaoIn, request: Request, idempotency_key: Chave = None):
+    d = req.model_dump()
+
+    def antes(cur):
+        _exigir_ativo_objeto(cur, req.ativo)
+        cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, cancelado_em "
+                    "FROM cotacoes.acao_lancamento WHERE ativo = %s", (req.ativo,))
+        try:  # a posição precisa continuar válida com o novo lançamento (inclusive retroativo)
+            posicao_acoes([*cur.fetchall(), {**d, "id": 10**18, "cancelado_em": None}])
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+    return _inserir(request, "acao_lancamento", ["data", "ativo", "tipo", "quantidade", "preco", "taxas", "observacao"],
+                    d, idempotency_key, antes)
+
+
+class ProventoIn(BaseModel):
+    data: date
+    ativo: str = Field(pattern=_COD, max_length=20)
+    tipo: Literal["dividendo", "jcp", "aluguel"]
+    valor_bruto: Decimal = Field(gt=0)
+    ir: Decimal = Field(default=_ZERO, ge=0)
+    observacao: str | None = None
+    _u = field_validator("ativo", mode="before")(_up)
+
+
+@router.post("/lancamentos/proventos", status_code=201)
+def lancar_provento(req: ProventoIn, request: Request, idempotency_key: Chave = None):
+    return _inserir(request, "provento", ["data", "ativo", "tipo", "valor_bruto", "ir", "observacao"],
+                    req.model_dump(), idempotency_key,
+                    lambda cur: _exigir_ativo_objeto(cur, req.ativo))
+
+
+class TituloIn(BaseModel):
+    nome: str = Field(min_length=1, max_length=120)
+    emissor: str | None = None
+    tipo: str | None = None
+    indexador: str | None = None
+    taxa: str | None = None
+    vencimento: date | None = None
+    liquidez: str | None = None
+
+
+@router.post("/rf/titulos", status_code=201)
+def criar_titulo(req: TituloIn, request: Request):
+    d = req.model_dump()
+    cols = list(d)
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        try:
+            cur.execute(f"INSERT INTO cotacoes.rf_titulo ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) "
+                        "RETURNING *", [d[c] for c in cols])
+        except pgerr.UniqueViolation:
+            raise HTTPException(409, "título já cadastrado com este nome")
+        return cur.fetchone()
+
+
+class RfIn(BaseModel):
+    titulo_id: int
+    data: date
+    tipo: Literal["aporte", "ganho", "resgate"]
+    valor_bruto: Decimal = Field(gt=0)
+    ir_iof: Decimal = Field(default=_ZERO, ge=0)
+    observacao: str | None = None
+
+
+@router.post("/lancamentos/rf", status_code=201)
+def lancar_rf(req: RfIn, request: Request, idempotency_key: Chave = None):
+    def antes(cur):
+        cur.execute("SELECT 1 FROM cotacoes.rf_titulo WHERE id = %s AND ativo", (req.titulo_id,))
+        if cur.fetchone() is None:
+            raise HTTPException(422, "título inexistente ou inativo")
+    return _inserir(request, "rf_lancamento", ["titulo_id", "data", "tipo", "valor_bruto", "ir_iof", "observacao"],
+                    req.model_dump(), idempotency_key, antes)
+
+
+class CancelarIn(BaseModel):
+    motivo: str = Field(min_length=3, max_length=500)
+
+
+_TABELAS = {"acoes": "acao_lancamento", "proventos": "provento", "rf": "rf_lancamento"}
+
+
+@router.post("/lancamentos/{tipo}/{id_}/cancelar")
+def cancelar(tipo: Literal["acoes", "proventos", "rf"], id_: int, req: CancelarIn, request: Request):
+    t = _TABELAS[tipo]
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(f"SELECT * FROM cotacoes.{t} WHERE id = %s FOR UPDATE", (id_,))
+        atual = cur.fetchone()
+        if atual is None:
+            raise HTTPException(404, "lançamento não encontrado")
+        if atual["cancelado_em"] is not None:
+            raise HTTPException(409, "lançamento já cancelado")
+        if tipo == "acoes":  # cancelar uma compra não pode deixar uma venda posterior sem saldo
+            cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, cancelado_em "
+                        "FROM cotacoes.acao_lancamento WHERE ativo = %s AND id <> %s", (atual["ativo"], id_))
+            try:
+                posicao_acoes(cur.fetchall())
+            except ValueError as e:
+                raise HTTPException(422, "cancelamento deixaria a posição negativa: " + str(e))
+        cur.execute(f"UPDATE cotacoes.{t} SET cancelado_em = now(), motivo_cancelamento = %s WHERE id = %s RETURNING *",
+                    (req.motivo, id_))
+        return cur.fetchone()
+
+
+# ---------- leitura ----------
+@router.get("/lancamentos/{tipo}")
+def listar(tipo: Literal["acoes", "proventos", "rf"], request: Request, cancelados: bool = False,
+           limit: Annotated[int, Query(ge=1, le=1000)] = 200):
+    t = _TABELAS[tipo]
+    cond = "" if cancelados else "WHERE cancelado_em IS NULL"
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(f"SELECT * FROM cotacoes.{t} {cond} ORDER BY data DESC, id DESC LIMIT %s", (limit,))
+        return {"itens": cur.fetchall()}
+
+
+@router.get("/rf/titulos")
+def listar_titulos(request: Request):
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM cotacoes.rf_titulo ORDER BY ativo DESC, nome")
+        return {"itens": cur.fetchall()}
+
+
+def _precos(cur, codigos: set[str]) -> dict:
+    if not codigos:
+        return {}
+    cur.execute(SQL_PRECOS, (list(codigos),))
+    return {r["codigo"]: r for r in cur.fetchall()}
+
+
+@router.get("/posicoes")
+def posicoes(request: Request):
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM cotacoes.acao_lancamento")
+        lancs = cur.fetchall()
+        cur.execute("SELECT * FROM cotacoes.provento WHERE cancelado_em IS NULL")
+        provs = cur.fetchall()
+        cur.execute("SELECT * FROM cotacoes.rf_titulo ORDER BY nome")
+        titulos = cur.fetchall()
+        cur.execute("SELECT * FROM cotacoes.rf_lancamento")
+        rfl = cur.fetchall()
+        pos = posicao_acoes(lancs)
+        precos = _precos(cur, set(pos))
+        exp = _exposicao(cur)
+    acoes, tot_custo, tot_valor, tot_real = [], _ZERO, _ZERO, _ZERO
+    prov_por = {}
+    for p in provs:
+        prov_por[p["ativo"]] = prov_por.get(p["ativo"], _ZERO) + Decimal(p["valor_bruto"]) - Decimal(p["ir"])
+    for a, p in sorted(pos.items()):
+        px = preco_atual(precos.get(a))
+        valor = _q(p["quantidade"] * px) if px is not None else None
+        nao_real = _q(valor - p["custo"]) if valor is not None else None
+        e = exp["ativos"].get(a, {})
+        acoes.append({"ativo": a, "quantidade": p["quantidade"], "preco_medio": _q(p["preco_medio"]),
+                      "custo": _q(p["custo"]), "preco_atual": px, "valor_atual": valor,
+                      "resultado_nao_realizado": nao_real,
+                      "resultado_pct": _q(nao_real / p["custo"] * 100) if nao_real is not None and p["custo"] else None,
+                      "resultado_realizado": _q(p["realizado"]), "proventos_liquidos": _q(prov_por.get(a, _ZERO)),
+                      "comprometidas": e.get("comprometidas", _ZERO), "livres": e.get("livres", p["quantidade"]),
+                      "descobertas": e.get("descobertas", _ZERO)})
+        tot_custo += p["custo"]
+        tot_valor += valor if valor is not None else p["custo"]
+        tot_real += p["realizado"]
+    rf = resumo_rf(titulos, rfl)
+    return {"acoes": acoes, "total_acoes": {"custo": _q(tot_custo), "valor_atual": _q(tot_valor),
+                                            "realizado": _q(tot_real),
+                                            "proventos_liquidos": _q(sum(prov_por.values(), _ZERO))},
+            "renda_fixa": rf, "total_rf": {"aportado": sum((r["aportado"] for r in rf), _ZERO),
+                                           "saldo": sum((r["saldo"] for r in rf), _ZERO),
+                                           "ganhos_brutos": sum((r["ganhos_brutos"] for r in rf), _ZERO)},
+            "aviso": "Preço atual = última cotação cadastrada; preço médio inclui taxas de compra."}
+
+
+SQL_EXPO_OPS = """
+SELECT v.id, v.serie, v.tipo, v.lado, v.quantidade, v.premio_unitario, o.ativo_objeto, o.ativo_objeto_origem,
+       a.vencimento, coalesce(v.strike, a.strike) AS strike
+FROM cotacoes.vw_operacao_opcao v
+JOIN cotacoes.operacao_opcao o ON o.id = v.id
+LEFT JOIN cotacoes.ativo a ON a.codigo = v.serie
+WHERE v.desfecho IS NULL ORDER BY v.data_abertura, v.id
+"""
+
+
+def _exposicao(cur) -> dict:
+    cur.execute("SELECT * FROM cotacoes.acao_lancamento")
+    carteira = {a: p["quantidade"] for a, p in posicao_acoes(cur.fetchall()).items() if p["quantidade"] > 0}
+    cur.execute(SQL_EXPO_OPS)
+    ops = cur.fetchall()
+    cur.execute("SELECT * FROM cotacoes.vw_estrategia_opcao WHERE situacao = 'Em aberto' ORDER BY vencimento, id")
+    ests = cur.fetchall()
+    pernas: dict[int, list[dict]] = {}
+    if ests:
+        cur.execute("SELECT p.*, a.vencimento AS venc_serie FROM cotacoes.estrategia_opcao_perna p "
+                    "LEFT JOIN cotacoes.ativo a ON a.codigo = p.serie WHERE p.estrategia_id = ANY(%s)",
+                    ([e["id"] for e in ests],))
+        for p in cur.fetchall():
+            pernas.setdefault(p["estrategia_id"], []).append(p)
+    cur.execute("SELECT codigo FROM cotacoes.ativo WHERE strike IS NULL AND vencimento IS NULL")
+    candidatos = [r["codigo"] for r in cur.fetchall()]
+    precos = _precos(cur, set(candidatos) | {o["serie"] for o in ops})
+    abertas_ids = {o["id"] for o in ops}
+    em_estrategia = {p["operacao_opcao_id"] for ps in pernas.values() for p in ps if p["operacao_opcao_id"]}
+
+    cv, cc, pv, sem = [], [], [], []
+    for o in ops:
+        if o["id"] in em_estrategia:
+            continue
+        item = {"ativo": o["ativo_objeto"], "qtd": Decimal(o["quantidade"]), "strike": o["strike"],
+                "vencimento": o["vencimento"], "premio": o["premio_unitario"]}
+        if o["ativo_objeto"] is None:
+            sug = subjacente(o["serie"], o["strike"], candidatos, precos)["ativo_objeto"]
+            sem.append({"origem": "operacao", "id": o["id"], "serie": o["serie"], "tipo": o["tipo"], "lado": o["lado"],
+                        "quantidade": o["quantidade"], "strike": o["strike"], "vencimento": o["vencimento"],
+                        "sugestao_inferida": sug})
+        elif o["tipo"] == "CALL":
+            (cv if o["lado"] == "Venda" else cc).append(item)
+        elif o["tipo"] == "PUT" and o["lado"] == "Venda":
+            pv.append(item)
+    estr = []
+    for e in ests:
+        for p in pernas.get(e["id"], []):
+            if p["operacao_opcao_id"]:
+                if p["operacao_opcao_id"] not in abertas_ids:
+                    continue
+                q = next(Decimal(o["quantidade"]) for o in ops if o["id"] == p["operacao_opcao_id"])
+            else:
+                q = Decimal(p["qtd_executada"] or 0)
+            if q <= 0:
+                continue
+            item = {"ativo": e["ativo_objeto"], "qtd": q, "strike": p["strike"], "vencimento": p["venc_serie"],
+                    "premio": p["preco_executado"]}
+            if p["tipo"] == "CALL":
+                (cv if p["lado"] == "Venda" else cc).append(item)
+            elif p["lado"] == "Venda":
+                pv.append(item)
+        estr.append({"id": e["id"], "nome": e["nome"], "ativo_objeto": e["ativo_objeto"], "vencimento": e["vencimento"],
+                     "pernas_executadas": e["pernas_executadas"], "pernas": e["pernas"],
+                     "risco_maximo": e["risco_maximo"], "credito_total": e["credito_total"],
+                     "garantia": "a confirmar com a Clear (fase 3)"})
+    ativos = exposicao_ativos(carteira, cv, cc, pv)
+    tot = {"notional_puts": _q(sum((a["notional_puts"] for a in ativos.values()), _ZERO)),
+           "descobertas": sum((a["descobertas"] for a in ativos.values()), _ZERO),
+           "risco_maximo_estrategias": _q(sum((Decimal(e["risco_maximo"] or 0) for e in estr), _ZERO))}
+    return {"ativos": ativos, "estrategias": estr, "sem_vinculo": sem, "totais": tot}
+
+
+@router.get("/exposicao")
+def exposicao(request: Request):
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        d = _exposicao(cur)
+    return {**d, "ativos": list(d["ativos"].values()),
+            "aviso": "Estimativa gerencial; a garantia exigida pela corretora/B3 não é calculada aqui. "
+                     "Operação sem ativo vinculado não conta como coberta."}
+
+
+class VinculoIn(BaseModel):
+    operacao_id: int
+    ativo_objeto: str = Field(pattern=_COD, max_length=20)
+    _u = field_validator("ativo_objeto", mode="before")(_up)
+
+
+@router.post("/exposicao/vinculo")
+def vincular(req: VinculoIn, request: Request):
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        _exigir_ativo_objeto(cur, req.ativo_objeto)
+        cur.execute("UPDATE cotacoes.operacao_opcao SET ativo_objeto = %s, ativo_objeto_origem = 'confirmado' "
+                    "WHERE id = %s RETURNING id, serie, ativo_objeto, ativo_objeto_origem",
+                    (req.ativo_objeto, req.operacao_id))
+        r = cur.fetchone()
+        if r is None:
+            raise HTTPException(404, "operação não encontrada")
+        return r
