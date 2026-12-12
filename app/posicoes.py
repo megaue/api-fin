@@ -474,3 +474,47 @@ def vincular(req: VinculoIn, request: Request):
         if r is None:
             raise HTTPException(404, "operação não encontrada")
         return r
+
+
+# ---------- evolução da rentabilidade (snapshot mensal) ----------
+MES_INICIAL = "2026-12"
+
+
+class RentabilidadeIn(BaseModel):
+    patrimonio: Decimal
+    capital: Decimal
+    realizado: Decimal
+    nao_realizado: Decimal
+
+
+@router.get("/rentabilidade")
+def rentabilidade(request: Request):
+    """Série mensal gravada (um ponto por mês, a partir de dez/2026). Sem a tabela (sql 008): lista vazia."""
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        try:
+            cur.execute("SELECT mes, patrimonio, capital, realizado, nao_realizado, resultado_total, retorno_pct, atualizado_em "
+                        "FROM cotacoes.rentabilidade_mensal WHERE mes >= %s ORDER BY mes", (MES_INICIAL,))
+        except pgerr.UndefinedTable:
+            return {"meses": [], "tabela_ausente": True}
+        return {"meses": cur.fetchall(), "tabela_ausente": False}
+
+
+@router.post("/rentabilidade")
+def gravar_rentabilidade(req: RentabilidadeIn, request: Request):
+    """Grava/atualiza o ponto do mês corrente (o último valor do mês fica como fechamento)."""
+    mes = date.today().strftime("%Y-%m")
+    if mes < MES_INICIAL:
+        return {"gravado": False, "motivo": "antes do mês inicial"}
+    total = req.realizado + req.nao_realizado
+    ret = (total / req.capital * 100).quantize(Decimal("0.01")) if req.capital > 0 else None
+    with request.app.state.write_pool.connection() as conn, conn.cursor() as cur:
+        try:
+            cur.execute(
+                "INSERT INTO cotacoes.rentabilidade_mensal (mes, patrimonio, capital, realizado, nao_realizado, resultado_total, retorno_pct) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (mes) DO UPDATE SET patrimonio=EXCLUDED.patrimonio, "
+                "capital=EXCLUDED.capital, realizado=EXCLUDED.realizado, nao_realizado=EXCLUDED.nao_realizado, "
+                "resultado_total=EXCLUDED.resultado_total, retorno_pct=EXCLUDED.retorno_pct, atualizado_em=now()",
+                (mes, req.patrimonio, req.capital, req.realizado, req.nao_realizado, total, ret))
+        except pgerr.UndefinedTable:
+            raise HTTPException(503, "tabela rentabilidade_mensal ausente (aplicar sql/008)")
+    return {"gravado": True, "mes": mes}
