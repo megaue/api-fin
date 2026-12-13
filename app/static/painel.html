@@ -7,8 +7,8 @@
 body{font:14px Inter,system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:20px;max-width:1280px;margin:auto}
 h1{font-size:18px;margin:0 0 14px;font-weight:600}h3{font-size:15px;margin:22px 0 8px;font-weight:600}
 nav{display:inline-flex;gap:4px;background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:4px;margin-bottom:18px;flex-wrap:wrap}
-nav button{background:none;border:0;border-radius:9px;color:var(--mut);padding:8px 16px;cursor:pointer;font:inherit;font-weight:500}
-nav button:hover{color:var(--fg)}nav button.on{background:var(--acc);color:#fff}
+nav button{background:none;border:0;border-radius:7px;color:var(--mut);padding:5px 10px;cursor:pointer;font:inherit;font-size:13px;font-weight:500}
+nav button:hover{color:var(--fg)}nav button.on{background:var(--acc);color:#fff}nav button i{font-style:normal}nav button span{margin-left:6px}
 #burger{display:none;align-items:center;gap:10px;width:100%;background:var(--panel);border:1px solid var(--bd);border-radius:12px;color:var(--fg);padding:10px 14px;font:inherit;font-weight:500;cursor:pointer;margin-bottom:10px}#burger i{font-style:normal;font-size:20px;line-height:1}
 section{background:var(--panel);border:1px solid var(--bd);border-radius:14px;padding:16px}
 .scroll{overflow-x:auto}
@@ -25,7 +25,7 @@ tr:hover td{background:#1d222d}
 .card b{display:block;font-size:22px;color:var(--fg);margin-top:2px}
 .card.alerta{background:var(--neg);border-color:var(--neg);color:#fff}.card.alerta b,.card.alerta span{color:#fff}
 .aviso{color:var(--warn);background:#2a2412;border:1px solid #4a3d16;border-radius:10px;padding:10px 12px;font-size:12px}
-input,select,button.go{font:inherit;padding:7px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--row);color:var(--fg)}
+input,select,button.go{font:inherit;font-size:13px;padding:4px 9px;border:1px solid var(--bd);border-radius:6px;background:var(--row);color:var(--fg)}
 button.go{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer;font-weight:500}
 button.go:hover{filter:brightness(1.1)}
 label{color:var(--mut);font-size:12px}
@@ -33,7 +33,7 @@ label{color:var(--mut);font-size:12px}
 .moverlay{position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto;z-index:50}.mbox{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:16px;width:100%;max-width:820px}.mtop{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
 @media(max-width:640px){
 body{padding:10px}section{padding:10px;border-radius:12px}
-#burger{display:flex}nav{display:none;flex-direction:column;width:100%}nav.open{display:flex}nav button{text-align:left;padding:12px 14px}
+#burger{display:flex}nav{display:none;flex-direction:column;width:100%}nav.open{display:flex}nav button{text-align:left;padding:9px 12px}nav button span{display:inline;margin-left:8px}
 .card{display:inline-block;vertical-align:top;width:47%;min-width:0;min-height:92px;margin:0 2% 10px 0;padding:10px 12px}
 .card b{font-size:17px}h3,.scroll,.aviso,.gr,p,h4{clear:both}
 th,td{padding:8px 9px}.mbox{padding:12px}
@@ -41,11 +41,11 @@ th,td{padding:8px 9px}.mbox{padding:12px}
 }
 </style></head><body>
 <div id="login" hidden><h1>Painel de opções</h1><p>Informe o token de acesso.</p>
-<input id="tk" type="password" autocomplete="off" style="width:100%;box-sizing:border-box"><p><button class="go" id="entrar">Entrar</button></p><p id="erro"></p></div>
+<input id="tk" type="password" autocomplete="off" style="width:100%;box-sizing:border-box"><p><button class="go" title="Entrar" aria-label="Entrar" id="entrar">🔓</button></p><p id="erro"></p></div>
 <div id="app" hidden>
-<h1>Painel de opções <button class="go" id="sair" style="float:right">Sair</button></h1>
+<h1>Painel de opções <button class="go" title="Sair" aria-label="Sair" id="sair" style="float:right">🚪</button></h1>
 <button id="burger" aria-label="Menu" aria-expanded="false"><i>☰</i><span id="atual">Dashboard</span></button>
-<nav id="menu"><button data-a="dash" class="on">Dashboard</button><button data-a="abertas">Operações abertas</button><button data-a="ir">Imposto de renda</button><button data-a="hist">Histórico</button><button data-a="pos">Posições</button><button data-a="expo">Exposição</button><button data-a="lanc">Lançamentos</button></nav>
+<nav id="menu"><button data-a="dash" class="on" title="Dashboard"><i>📊</i><span>Dashboard</span></button><button data-a="abertas" title="Operações abertas"><i>📂</i><span>Operações abertas</span></button><button data-a="ir" title="Imposto de renda"><i>🧾</i><span>Imposto de renda</span></button><button data-a="hist" title="Histórico"><i>🕘</i><span>Histórico</span></button><button data-a="pos" title="Posições"><i>💼</i><span>Posições</span></button><button data-a="expo" title="Exposição"><i>⚖️</i><span>Exposição</span></button><button data-a="lanc" title="Lançamentos"><i>✏️</i><span>Lançamentos</span></button></nav>
 <section id="dash"></section><section id="abertas" hidden></section><section id="ir" hidden></section><section id="hist" hidden></section><section id="pos" hidden></section><section id="expo" hidden></section><section id="lanc" hidden></section></div>
 <script>
 const $=s=>document.querySelector(s);
@@ -70,7 +70,7 @@ $('#sair').onclick=()=>{sessionStorage.removeItem('ptk');tok='';mostrar();};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{aba(b.dataset.a);fecharMenu();});
 function fecharMenu(){$('#menu').classList.remove('open');$('#burger').setAttribute('aria-expanded','false');}
 $('#burger').onclick=()=>{const o=$('#menu').classList.toggle('open');$('#burger').setAttribute('aria-expanded',o);};
-function aba(a){document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.a==a);if(b.dataset.a==a)$('#atual').textContent=b.textContent;});
+function aba(a){document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.a==a);if(b.dataset.a==a)$('#atual').textContent=b.title;});
  for(const s of['dash','abertas','ir','hist','pos','expo','lanc'])$('#'+s).hidden=s!=a;({dash,abertas,ir,hist,pos,expo,lanc})[a]().catch(e=>$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>');}
 const hora=v=>v?esc(String(v).replace('T',' ').slice(0,16)):'—';
 function estrategia(e){const dm=e.desmonte,re=e.realizado,inf=e.informado;
@@ -123,7 +123,7 @@ async function abertas(){const d=await api('abertas');
  const simples=d.simples.filter(o=>(!fTipo||String(o.tipo).toUpperCase().startsWith(fTipo))&&(!fLado||String(o.lado).toUpperCase()===fLado));
  const filtrado=!!(fTipo||fLado),soma=simples.reduce((t,o)=>t+Number(o.resultado_nao_realizado||0),0);
  let h=filtrado?`<div class="card">Resultado não realizado (filtro: ${simples.length} operações simples)<b>${val(soma)}</b></div><div class="card">Total geral<b>${val(d.total_nao_realizado)}</b></div>`:`<div class="card">Resultado não realizado<b>${val(d.total_nao_realizado)}</b></div>`;
- h+='<h3>Operações simples</h3><p>'+[['','Todas'],['CALL','Call'],['PUT','Put']].map(([v,t])=>`<button class="go" data-ft="${v}" style="margin-right:6px;${fTipo===v?'':'background:var(--row);border-color:var(--bd);color:var(--mut)'}">${t}</button>`).join('')+' &nbsp;|&nbsp; '+[['','Compra e venda'],['COMPRA','Compra'],['VENDA','Venda']].map(([v,t])=>`<button class="go" data-fl="${v}" style="margin-right:6px;${fLado===v?'':'background:var(--row);border-color:var(--bd);color:var(--mut)'}">${t}</button>`).join('')+'</p><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Vencimento</th><th>Strike</th><th>Ativo (vs strike)</th><th>Preço atual</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Resultado</th></tr>';
+ h+='<h3>Operações simples</h3><p>'+[['','📋 Todas'],['CALL','📈 Call'],['PUT','📉 Put']].map(([v,t])=>`<button class="go" title="${t.slice(3)}" data-ft="${v}" style="margin-right:6px;${fTipo===v?'':'background:var(--row);border-color:var(--bd);color:var(--mut)'}">${t}</button>`).join('')+' &nbsp;|&nbsp; '+[['','🔁 Compra e venda'],['COMPRA','🟢 Compra'],['VENDA','🔴 Venda']].map(([v,t])=>`<button class="go" title="${t.slice(3)}" data-fl="${v}" style="margin-right:6px;${fLado===v?'':'background:var(--row);border-color:var(--bd);color:var(--mut)'}">${t}</button>`).join('')+'</p><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Vencimento</th><th>Strike</th><th>Ativo (vs strike)</th><th>Preço atual</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Resultado</th></tr>';
  for(const o of simples)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${brl(o.preco_ativo)}${pctv(o.var_ativo_strike_pct)}</td><td>${brl(o.preco_atual)}${pct(o.resultado_nao_realizado,o.premio_unitario,o.quantidade)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;
  if(!simples.length)h+='<tr><td colspan="12" class="mut l">Nenhuma operação aberta.</td></tr>';
  h+='</table></div><h3>Estratégias</h3>';
@@ -210,30 +210,30 @@ async function expo(){const d=await api('exposicao'),t=d.totais,v=d.alavancagem;
  for(const e of d.estrategias)h+=`<tr><td>${esc(e.nome)}</td><td>${esc(e.ativo_objeto)}</td><td>${esc(e.vencimento)}</td><td>${e.pernas_executadas}/${e.pernas}</td><td><span class="${sg(e.credito_total)}">${brl(e.credito_total)}</span></td><td><span class="${sg(e.risco_maximo)}">${brl(e.risco_maximo)}</span></td><td class="mut">${esc(e.garantia)}</td></tr>`;
  h+='</table></div>';
  if(d.sem_vinculo.length){h+='<h3 class="neg">Sem ativo vinculado (não contam como cobertas)</h3><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Qtd</th><th>Strike</th><th>Vencimento</th><th>Ativo-objeto</th><th></th></tr>';
-  for(const o of d.sem_vinculo)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)} #${o.id}</td><td>${esc(o.lado)}</td><td><span class="${sg(o.quantidade)}">${num(o.quantidade)}</span></td><td>${o.strike??'—'}</td><td>${esc(o.vencimento)}</td><td><input size="8" id="v${o.id}" value="${esc(o.sugestao_inferida||'')}" placeholder="ex.: PETR4"></td><td><button class="go" data-v="${o.id}">Confirmar vínculo</button></td></tr>`;
+  for(const o of d.sem_vinculo)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)} #${o.id}</td><td>${esc(o.lado)}</td><td><span class="${sg(o.quantidade)}">${num(o.quantidade)}</span></td><td>${o.strike??'—'}</td><td>${esc(o.vencimento)}</td><td><input size="8" id="v${o.id}" value="${esc(o.sugestao_inferida||'')}" placeholder="ex.: PETR4"></td><td><button class="go" title="Confirmar vínculo" aria-label="Confirmar vínculo" data-v="${o.id}">🔗</button></td></tr>`;
   h+='</table></div>';}
  $('#expo').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;
  document.querySelectorAll('#expo [data-v]').forEach(b=>b.onclick=async()=>{try{await post('exposicao/vinculo',{operacao_id:+b.dataset.v,ativo_objeto:$('#v'+b.dataset.v).value.trim()});expo();}catch(e){alert(e.message);}});}
 const hoje=()=>new Date().toISOString().slice(0,10);
 function campo(n,l,t='text',x=''){return `<label>${l} <input name="${n}" type="${t}" ${x}></label> `;}
 function sel(n,l,o){return `<label>${l} <select name="${n}">${o.map(v=>Array.isArray(v)?`<option value="${v[0]}">${esc(v[1])}</option>`:`<option>${v}</option>`).join('')}</select></label> `;}
-function formulario(id,corpo,rota,conv,depois){return `<form id="${id}" style="margin:8px 0 16px">${corpo} <button class="go">Lançar</button> <span class="neg" id="${id}e"></span></form>`;}
+function formulario(id,corpo,rota,conv,depois){return `<form id="${id}" style="margin:8px 0 16px">${corpo} <button class="go" title="Lançar" aria-label="Lançar">✔️</button> <span class="neg" id="${id}e"></span></form>`;}
 function ligar(id,rota,conv,depois){const f=$('#'+id);let chave=crypto.randomUUID();
  f.onsubmit=async ev=>{ev.preventDefault();$('#'+id+'e').textContent='';const o=Object.fromEntries(new FormData(f));
   for(const k in o)if(o[k]==='')delete o[k];try{await post(rota,conv(o),chave);chave=crypto.randomUUID();(depois||lanc)();}catch(e){$('#'+id+'e').textContent=e.message;}};}
-function cancelavel(tipo,x){return x.cancelado_em?`<span class="mut">cancelado: ${esc(x.motivo_cancelamento)}</span>`:`<button class="go" data-c="${tipo}/${x.id}">Cancelar</button>`;}
+function cancelavel(tipo,x){return x.cancelado_em?`<span class="mut">cancelado: ${esc(x.motivo_cancelamento)}</span>`:`<button class="go" title="Cancelar" aria-label="Cancelar" data-c="${tipo}/${x.id}">✖️</button>`;}
 async function lanc(){const [a,p,r,t,ps]=await Promise.all([api('lancamentos/acoes?cancelados=true'),api('lancamentos/proventos?cancelados=true'),api('lancamentos/rf?cancelados=true'),api('rf/titulos'),api('posicoes').catch(()=>({renda_fixa:[]}))]);
  const nomes=Object.fromEntries(t.itens.map(x=>[x.id,x.nome])),nm=o=>{for(const k of['quantidade','preco','taxas','valor_bruto','ir','ir_iof','titulo_id'])if(k in o)o[k]=+o[k];return o;};
  const grupos={};for(const x of a.itens){(grupos[x.ativo]??=[]).push(x);}
  for(const x of p.itens)grupos[x.ativo]??=[];window._acoes=grupos;window._pv={};for(const x of p.itens)(window._pv[x.ativo]??=[]).push(x);
- let h='<h3>Ações</h3><p><button class="go" id="novoat">+ Novo ativo / lançamento</button></p><div class="scroll"><table><tr><th>Ativo</th><th>Em carteira</th><th>Lançamentos</th><th></th></tr>';
+ let h='<h3>Ações</h3><p><button class="go" title="Novo ativo / lançamento" aria-label="Novo ativo / lançamento" id="novoat">➕</button></p><div class="scroll"><table><tr><th>Ativo</th><th>Em carteira</th><th>Lançamentos</th><th></th></tr>';
  for(const at of Object.keys(grupos).sort()){const ls=grupos[at].filter(x=>!x.cancelado_em);let q=0;for(const x of ls)q+=(x.tipo==='venda'?-1:1)*(+x.quantidade);
-  h+=`<tr><td>${esc(at)}</td><td class="${q>0?'pos':'mut'}">${num(q)}</td><td>${ls.length}${grupos[at].length>ls.length?` <span class="mut">(+${grupos[at].length-ls.length} cancelados)</span>`:''}</td><td><button class="go" data-at="${esc(at)}">Lançamentos</button> <button class="go" data-pv="${esc(at)}">Proventos${(window._pv[at]||[]).length?' ('+window._pv[at].filter(z=>!z.cancelado_em).length+')':''}</button></td></tr>`;}
- h+='</table></div><h3>Renda fixa</h3><p><button class="go" id="novotit">+ Novo título</button></p><div class="scroll"><table><tr><th>Título</th><th>Vencimento</th><th>Saldo</th><th>Lançamentos</th><th></th></tr>';
+  h+=`<tr><td>${esc(at)}</td><td class="${q>0?'pos':'mut'}">${num(q)}</td><td>${ls.length}${grupos[at].length>ls.length?` <span class="mut">(+${grupos[at].length-ls.length} cancelados)</span>`:''}</td><td><button class="go" title="Lançamentos" aria-label="Lançamentos" data-at="${esc(at)}">📒</button> <button class="go" title="Proventos" aria-label="Proventos" data-pv="${esc(at)}">💰${(window._pv[at]||[]).length?' ('+window._pv[at].filter(z=>!z.cancelado_em).length+')':''}</button></td></tr>`;}
+ h+='</table></div><h3>Renda fixa</h3><p><button class="go" title="Novo título" aria-label="Novo título" id="novotit">➕</button></p><div class="scroll"><table><tr><th>Título</th><th>Vencimento</th><th>Saldo</th><th>Lançamentos</th><th></th></tr>';
  const saldos=Object.fromEntries(ps.renda_fixa.map(x=>[x.nome,x.saldo])),porT={};for(const x of r.itens)(porT[x.titulo_id]??=[]).push(x);
  window._rf=porT;window._tit=Object.fromEntries(t.itens.map(x=>[x.id,x]));
  for(const x of t.itens){const ls=porT[x.id]||[],at=ls.filter(l=>!l.cancelado_em).length;
-  h+=`<tr class="${x.ativo?'':'mut'}"><td>${esc(x.nome)}${x.ativo?'':' (inativo)'}</td><td>${esc(x.vencimento||'—')}</td><td>${saldos[x.nome]!=null?brl(saldos[x.nome]):'—'}</td><td>${at}${ls.length>at?` <span class="mut">(+${ls.length-at} cancelados)</span>`:''}</td><td><button class="go" data-rf="${x.id}">Lançamentos</button></td></tr>`;}
+  h+=`<tr class="${x.ativo?'':'mut'}"><td>${esc(x.nome)}${x.ativo?'':' (inativo)'}</td><td>${esc(x.vencimento||'—')}</td><td>${saldos[x.nome]!=null?brl(saldos[x.nome]):'—'}</td><td>${at}${ls.length>at?` <span class="mut">(+${ls.length-at} cancelados)</span>`:''}</td><td><button class="go" title="Lançamentos" aria-label="Lançamentos" data-rf="${x.id}">📒</button></td></tr>`;}
  h+='</table></div>';
  $('#lanc').innerHTML=h+'<p class="aviso">Lançamentos não são apagados: em caso de erro, cancele (fica registrado) e lance de novo. Se o ativo ainda não existir, ele é cadastrado automaticamente (sem cotação; a cotação precisa ser carregada para valorizar a posição).</p>';
  document.querySelectorAll('#lanc [data-pv]').forEach(b=>b.onclick=()=>abrirModalPv(b.dataset.pv));document.querySelectorAll('#lanc [data-at]').forEach(b=>b.onclick=()=>abrirModal(b.dataset.at));$('#novoat').onclick=()=>abrirModal('');
@@ -243,7 +243,7 @@ function ligarCancel(raiz){document.querySelectorAll(raiz+' [data-c]').forEach(b
 function fecharModal(){window._modal=null;window._modalRf=null;window._modalPv=null;const m=$('#modal');if(m)m.remove();}
 function abrirModal(at){window._modal=at;window._modalRf=null;window._modalPv=null;const m0=$('#modal');if(m0)m0.remove();
  const ls=(window._acoes[at]||[]).slice().sort((x,y)=>(y.data+String(y.id).padStart(12,'0')).localeCompare(x.data+String(x.id).padStart(12,'0')));
- let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">${at?'Lançamentos — '+esc(at):'Novo lançamento de ação'}</h3><button class="go" id="mfechar">Fechar</button></div>`;
+ let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">${at?'Lançamentos — '+esc(at):'Novo lançamento de ação'}</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
  const ativoCampo=at?`<input type="hidden" name="ativo" value="${esc(at)}">`:campo('ativo','Ativo','text','size="8" required');
  h+=formulario('fm',ativoCampo+campo('data','Data','date',`value="${hoje()}" required`)+sel('tipo','Operação',[['compra','Compra'],['venda','Venda'],['saldo_inicial','Saldo inicial']])+campo('quantidade','Qtd','number','step="any" min="0" required')+campo('preco','Preço','number','step="any" min="0" required')+campo('taxas','Taxas','number','step="any" min="0"'));
  if(at){h+='<div class="scroll"><table><tr><th>Data</th><th>Tipo</th><th>Qtd</th><th>Preço</th><th>Taxas</th><th></th></tr>';
@@ -256,7 +256,7 @@ function abrirModal(at){window._modal=at;window._modalRf=null;window._modalPv=nu
  ligarCancel('#modal');}
 function abrirModalRf(id){window._modalRf=id;window._modal=null;window._modalPv=null;const m0=$('#modal');if(m0)m0.remove();
  const novo=id==='novo',tit=novo?null:window._tit[id];
- let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">${novo?'Novo título de renda fixa':'Lançamentos — '+esc(tit.nome)}</h3><button class="go" id="mfechar">Fechar</button></div>`;
+ let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">${novo?'Novo título de renda fixa':'Lançamentos — '+esc(tit.nome)}</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
  if(novo)h+=formulario('mt',campo('nome','Nome','text','required')+campo('emissor','Emissor')+campo('indexador','Indexador')+campo('taxa','Taxa')+campo('vencimento','Vencimento','date'));
  else{h+=formulario('mr',campo('data','Data','date',`value="${hoje()}" required`)+sel('tipo','Operação',[['aporte','Aporte'],['ganho','Ganho'],['resgate','Resgate']])+campo('valor_bruto','Valor bruto','number','step="any" min="0" required')+campo('ir_iof','IR/IOF','number','step="any" min="0"'));
   const ls=(window._rf[id]||[]).slice().sort((x,y)=>(y.data+String(y.id).padStart(12,'0')).localeCompare(x.data+String(x.id).padStart(12,'0')));
@@ -271,7 +271,7 @@ function abrirModalRf(id){window._modalRf=id;window._modal=null;window._modalPv=
  ligarCancel('#modal');}
 function abrirModalPv(at){window._modalPv=at;window._modal=null;window._modalRf=null;const m0=$('#modal');if(m0)m0.remove();
  const ls=(window._pv[at]||[]).slice().sort((x,y)=>(y.data+String(y.id).padStart(12,'0')).localeCompare(x.data+String(x.id).padStart(12,'0')));
- let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">Proventos — ${esc(at)}</h3><button class="go" id="mfechar">Fechar</button></div>`;
+ let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">Proventos — ${esc(at)}</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
  h+=formulario('mp',`<input type="hidden" name="ativo" value="${esc(at)}">`+campo('data','Data','date',`value="${hoje()}" required`)+sel('tipo','Tipo',[['dividendo','Dividendo'],['jcp','JCP'],['aluguel','Aluguel']])+campo('valor_bruto','Bruto','number','step="any" min="0" required')+campo('ir','IR','number','step="any" min="0"'));
  h+='<div class="scroll"><table><tr><th>Data</th><th>Tipo</th><th>Bruto</th><th>IR</th><th>Líquido</th><th></th></tr>';
  for(const x of ls)h+=`<tr class="${x.cancelado_em?'mut':''}"><td>${esc(x.data)}</td><td>${esc(x.tipo)}</td><td>${brl(x.valor_bruto)}</td><td>${brl(x.ir)}</td><td>${brl(+x.valor_bruto-(+x.ir||0))}</td><td>${cancelavel('proventos',x)}</td></tr>`;
