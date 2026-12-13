@@ -83,3 +83,23 @@ def test_calcular_alavancagem():
     assert calcular_alavancagem({}, {}, D("1000"), D("0"))["status"] == "sem_puts"
     assert calcular_alavancagem({}, {}, D("1000"), D("500"))["status"] == "ok"
     assert calcular_alavancagem({}, {}, D("1000"), D("900"))["status"] == "atencao"
+
+
+def test_preco_medio_ajustado():
+    from decimal import Decimal as D
+    from app.posicoes import preco_medio_ajustado
+    assert preco_medio_ajustado(D("1000"), D("100"), D("150")) == D("8.5")      # ganho reduz o PM
+    assert preco_medio_ajustado(D("1000"), D("100"), D("-50")) == D("10.5")     # perda aumenta o PM
+    assert preco_medio_ajustado(D("0"), D("0"), D("10")) is None
+
+
+def test_resultado_opcoes_por_ativo_infere_pela_raiz():
+    from decimal import Decimal
+    from app.posicoes import resultado_opcoes_por_ativo
+    linhas = [{"serie": "CMIGA113", "ativo_objeto": None, "resultado": Decimal("126")},
+              {"serie": "CMIGL122", "ativo_objeto": None, "resultado": Decimal("48")},
+              {"serie": "PETRM419", "ativo_objeto": None, "resultado": Decimal("80")},
+              {"serie": "XXXXA1", "ativo_objeto": None, "resultado": Decimal("5")},
+              {"serie": "VALEA1", "ativo_objeto": "VALE3", "resultado": Decimal("-10")}]
+    r = resultado_opcoes_por_ativo(linhas, {"CMIG3", "CMIG4", "PETR4", "VALE3"}, {"CMIG4"}, {"PETR": "PETR4"})
+    assert r == {"CMIG4": Decimal("174"), "PETR4": Decimal("80"), "VALE3": Decimal("-10")}

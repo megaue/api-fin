@@ -53,6 +53,7 @@ const $=s=>document.querySelector(s);
 const brl=v=>v==null?'—':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const cls=v=>v==null?'mut':(v>=0?'pos':'neg');
 const pct=(r,e,q)=>{if(r==null||!e||!q)return'';const x=Number(r)/(Number(e)*Number(q))*100;return` <span class="${cls(x)}">${x>0?'+':''}${x.toLocaleString('pt-BR',{maximumFractionDigits:1})}%</span>`;};
+const vsAtual=(atual,pm)=>atual==null||!+pm?'':pctv((atual/pm-1)*100);
 const pctv=x=>x==null?'':` <span class="${cls(x)}">${x>0?'+':''}${Number(x).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</span>`;
 const val=v=>`<span class="${cls(v)}">${brl(v)}</span>`;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -189,9 +190,9 @@ const num=v=>v==null?'—':Number(v).toLocaleString('pt-BR',{maximumFractionDigi
 async function pos(){const d=await api('posicoes'),t=d.total_acoes,r=d.total_rf;
  let h=`<div class="card">Ações a mercado<b>${brl(t.valor_atual)}</b></div><div class="card">Custo<b>${brl(t.custo)}</b></div><div class="card">Realizado<b>${val(t.realizado)}</b></div><div class="card">Proventos líq.<b>${brl(t.proventos_liquidos)}</b></div>
  <div class="card">Renda fixa (saldo)<b>${brl(r.saldo)}</b></div><div class="card">Ganhos RF<b>${val(r.ganhos_brutos)}</b></div>
- <h3>Ações</h3><div class="scroll"><table><tr><th>Ativo</th><th>Qtd</th><th>PM</th><th>Preço atual</th><th>Valor</th><th>Resultado</th><th>Realizado</th><th>Proventos</th><th>Comprom.</th><th>Livres</th><th>Descobertas</th></tr>`;
- for(const a of d.acoes)h+=`<tr><td>${esc(a.ativo)}</td><td>${num(a.quantidade)}</td><td>${brl(a.preco_medio)}</td><td>${brl(a.preco_atual)}</td><td>${brl(a.valor_atual)}</td><td>${val(a.resultado_nao_realizado)}${pctv(a.resultado_pct)}</td><td>${val(a.resultado_realizado)}</td><td>${brl(a.proventos_liquidos)}</td><td>${num(a.comprometidas)}</td><td>${num(a.livres)}</td><td class="${+a.descobertas>0?'neg':''}">${num(a.descobertas)}</td></tr>`;
- if(!d.acoes.length)h+='<tr><td colspan="11" class="mut l">Sem posições. Lance um saldo inicial na aba Lançamentos.</td></tr>';
+ <h3>Ações</h3><div class="scroll"><table><tr><th>Ativo</th><th>Qtd</th><th>Preço atual</th><th>Valor</th><th>Result. opções</th><th>Proventos</th><th>PM</th><th>PM ajustado <span class="mut">(opções + proventos)</span></th><th>Resultado</th><th>Realizado</th><th>Comprom.</th><th>Livres</th><th>Descobertas</th></tr>`;
+ for(const a of d.acoes)h+=`<tr><td>${esc(a.ativo)}</td><td>${num(a.quantidade)}</td><td>${brl(a.preco_atual)}</td><td>${brl(a.valor_atual)}</td><td>${val(a.resultado_opcoes)}</td><td>${brl(a.proventos_liquidos)}</td><td>${brl(a.preco_medio)}${vsAtual(a.preco_atual,a.preco_medio)}</td><td>${a.preco_medio_ajustado==null?'—':brl(a.preco_medio_ajustado)+vsAtual(a.preco_atual,a.preco_medio_ajustado)}</td><td>${val(a.resultado_nao_realizado)}${pctv(a.resultado_pct)}</td><td>${val(a.resultado_realizado)}</td><td>${num(a.comprometidas)}</td><td>${num(a.livres)}</td><td class="${+a.descobertas>0?'neg':''}">${num(a.descobertas)}</td></tr>`;
+ if(!d.acoes.length)h+='<tr><td colspan="13" class="mut l">Sem posições. Lance um saldo inicial na aba Lançamentos.</td></tr>';
  h+='</table></div><h3>Renda fixa</h3><div class="scroll"><table><tr><th>Título</th><th>Vencimento</th><th>Aportado</th><th>Ganhos brutos</th><th>IR/IOF</th><th>Resgates</th><th>Saldo</th><th>Rentab. bruta</th><th>Rentab. líquida</th></tr>';
  for(const x of d.renda_fixa)h+=`<tr><td>${esc(x.nome)}${x.ativo?'':' <span class="mut">(inativo)</span>'}</td><td>${esc(x.vencimento)}</td><td>${brl(x.aportado)}</td><td>${val(x.ganhos_brutos)}</td><td>${brl(x.ir_iof)}</td><td>${brl(x.resgates)}</td><td>${brl(x.saldo)}</td><td>${pctv(x.rentabilidade_bruta_pct)||'—'}</td><td>${pctv(x.rentabilidade_liquida_pct)||'—'}</td></tr>`;
  if(!d.renda_fixa.length)h+='<tr><td colspan="9" class="mut l">Nenhum título cadastrado.</td></tr>';

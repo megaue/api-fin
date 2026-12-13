@@ -287,6 +287,37 @@ def _precos(cur, codigos: set[str]) -> dict:
     return {r["codigo"]: r for r in cur.fetchall()}
 
 
+SQL_RESULT_OPCOES = """
+SELECT v.serie, o.ativo_objeto, v.resultado_tributavel AS resultado
+FROM cotacoes.vw_operacao_opcao v
+JOIN cotacoes.operacao_opcao o ON o.id = v.id
+WHERE v.desfecho IS NOT NULL AND v.desfecho <> 'Exercício' AND v.resultado_tributavel IS NOT NULL
+"""
+
+
+def resultado_opcoes_por_ativo(linhas: list[dict], candidatos: set[str], preferidos: set[str],
+                               raizes: dict[str, str]) -> dict[str, Decimal]:
+    """Soma o resultado das opções encerradas por ativo-objeto. Sem vínculo, infere pela raiz de 4 letras da série
+    (tabela raiz_ativo; depois ativos em carteira; depois qualquer ativo conhecido)."""
+    out: dict[str, Decimal] = {}
+    for r in linhas:
+        a = r["ativo_objeto"]
+        if not a:
+            raiz = r["serie"][:4]
+            cands = sorted(c for c in candidatos if c[:4] == raiz)
+            a = raizes.get(raiz) or next((c for c in cands if c in preferidos), None) or (cands[0] if cands else None)
+        if a:
+            out[a] = out.get(a, _ZERO) + Decimal(r["resultado"])
+    return out
+
+
+def preco_medio_ajustado(custo: Decimal, quantidade: Decimal, resultado_opcoes: Decimal) -> Decimal | None:
+    """PM descontando o resultado líquido (ganho − perda) das opções já encerradas e os proventos líquidos do ativo."""
+    if quantidade <= 0:
+        return None
+    return (custo - resultado_opcoes) / quantidade
+
+
 @router.get("/posicoes")
 def posicoes(request: Request):
     with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -301,6 +332,13 @@ def posicoes(request: Request):
         pos = posicao_acoes(lancs)
         precos = _precos(cur, set(pos))
         exp = _exposicao(cur)
+        cur.execute(SQL_RESULT_OPCOES)
+        linhas_op = cur.fetchall()
+        cur.execute("SELECT codigo FROM cotacoes.ativo WHERE strike IS NULL")
+        conhecidos = {r["codigo"] for r in cur.fetchall()}
+        cur.execute("SELECT raiz, ativo_objeto FROM cotacoes.raiz_ativo")
+        raizes = {r["raiz"]: r["ativo_objeto"] for r in cur.fetchall()}
+    res_op = resultado_opcoes_por_ativo(linhas_op, conhecidos | set(pos), set(pos), raizes)
     acoes, tot_custo, tot_valor, tot_real = [], _ZERO, _ZERO, _ZERO
     prov_por = {}
     for p in provs:
@@ -310,8 +348,11 @@ def posicoes(request: Request):
         valor = _q(p["quantidade"] * px) if px is not None else None
         nao_real = _q(valor - p["custo"]) if valor is not None else None
         e = exp["ativos"].get(a, {})
+        ro = res_op.get(a, _ZERO)
+        pma = preco_medio_ajustado(p["custo"], p["quantidade"], ro + prov_por.get(a, _ZERO))
         acoes.append({"ativo": a, "quantidade": p["quantidade"], "preco_medio": _q(p["preco_medio"]),
-                      "custo": _q(p["custo"]), "preco_atual": px, "valor_atual": valor,
+                      "custo": _q(p["custo"]), "resultado_opcoes": _q(ro),
+                      "preco_medio_ajustado": _q(pma) if pma is not None else None, "preco_atual": px, "valor_atual": valor,
                       "resultado_nao_realizado": nao_real,
                       "resultado_pct": _q(nao_real / p["custo"] * 100) if nao_real is not None and p["custo"] else None,
                       "resultado_realizado": _q(p["realizado"]), "proventos_liquidos": _q(prov_por.get(a, _ZERO)),
@@ -320,6 +361,7 @@ def posicoes(request: Request):
         tot_custo += p["custo"]
         tot_valor += valor if valor is not None else p["custo"]
         tot_real += p["realizado"]
+    acoes.sort(key=lambda x: x["valor_atual"] if x["valor_atual"] is not None else x["custo"], reverse=True)
     rf = resumo_rf(titulos, rfl)
     return {"acoes": acoes, "total_acoes": {"custo": _q(tot_custo), "valor_atual": _q(tot_valor),
                                             "realizado": _q(tot_real),
@@ -327,7 +369,7 @@ def posicoes(request: Request):
             "renda_fixa": rf, "total_rf": {"aportado": sum((r["aportado"] for r in rf), _ZERO),
                                            "saldo": sum((r["saldo"] for r in rf), _ZERO),
                                            "ganhos_brutos": sum((r["ganhos_brutos"] for r in rf), _ZERO)},
-            "aviso": "Preço atual = última cotação cadastrada; preço médio inclui taxas de compra."}
+            "aviso": "Preço atual = última cotação cadastrada; preço médio inclui taxas de compra. PM ajustado = (custo − resultado das opções encerradas sem exercício − proventos líquidos) ÷ quantidade; operações exercidas não entram; sem vínculo, o ativo é inferido pela raiz da série."}
 
 
 SQL_EXPO_OPS = """
