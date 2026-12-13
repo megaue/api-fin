@@ -23,6 +23,7 @@ tr:hover td{background:#1d222d}
 .est{display:block;width:100%;box-sizing:border-box;background:var(--row);border:1px solid var(--bd);border-radius:12px;padding:12px 16px;margin:0 0 12px;font-size:13px}
 .est>div{margin:6px 0}
 .card b{display:block;font-size:22px;color:var(--fg);margin-top:2px}
+.card.alerta{background:var(--neg);border-color:var(--neg);color:#fff}.card.alerta b,.card.alerta span{color:#fff}
 .aviso{color:var(--warn);background:#2a2412;border:1px solid #4a3d16;border-radius:10px;padding:10px 12px;font-size:12px}
 input,select,button.go{font:inherit;padding:7px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--row);color:var(--fg)}
 button.go{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer;font-weight:500}
@@ -102,6 +103,8 @@ async function dash(){const [h,ab,ps,ex]=await Promise.all([api('historico'),api
  let rent={meses:[],tabela_ausente:false};
  try{await post('rentabilidade',{patrimonio:patrimonio.toFixed(2),capital:capital.toFixed(2),realizado:realizado.toFixed(2),nao_realizado:naoReal.toFixed(2)});}catch(e){}
  try{rent=await api('rentabilidade');}catch(e){}
+ const naoAloc=ex.ativos.reduce((x,a)=>x+(N(a.livres)-N(a.descobertas))*N(a.preco_atual),0),baseAc=N(ta.valor_atual),naoAlocPct=baseAc>0?naoAloc/baseAc*100:null;
+ const cardNA=`<div class="card${naoAloc<-0.005?' alerta':''}">Ações não alocadas (sem call vendida)<b><span class="${naoAloc>0.005?'neg':''}">${brl(naoAloc)}</span> <span class="${naoAloc>0.005?'neg':''}" style="font-size:14px">${naoAlocPct==null?'':'('+num(naoAlocPct)+'%)'}</span></b></div>`;
  const c=(l,b)=>`<div class="card">${l}<b>${b}</b></div>`;
  $('#dash').innerHTML=`<h3>Performance da carteira</h3>
  ${c('Patrimônio (ações + renda fixa)',brl(patrimonio))}${c('Capital investido (custo + aportes)',brl(capital))}${c('Resultado total',val(total))}${c('Retorno sobre o capital',ret==null?'—':`<span class="${cls(ret)}">${ret>0?'+':''}${ret.toLocaleString('pt-BR',{maximumFractionDigits:2})}%</span>`)}${c('Realizado',val(realizado))}${c('Não realizado',val(naoReal))}
@@ -111,7 +114,7 @@ async function dash(){const [h,ab,ps,ex]=await Promise.all([api('historico'),api
  ${c('Abertas — simples',simples)}${c('Abertas — estratégias',ests)}${c('Encerradas (com resultado apurado)',fech.length)}${c('Encerradas no mês',(meses.find(m=>m.mes===mesAtual)||{operacoes:[]}).operacoes.length)}${c('Taxa de acerto',taxa==null?'—':taxa.toLocaleString('pt-BR',{maximumFractionDigits:1})+'%')}${c('Resultado do mês (encerradas)',val(opMes))}
  <h3>Resultado mensal das opções encerradas</h3>${mm.length?'<p class="aviso">Barras: resultado do mês (eixo esquerdo). Linha azul: acumulado (eixo direito, escala própria).</p>'+graficoMensal(meses):'<p class="mut">Sem operações encerradas.</p>'}
  <h3>Exposição</h3>
- ${c('Capital disponível',brl(v.capital_disponivel))}${c('Notional das puts vendidas',brl(v.notional_puts))}${c('Uso do capital',`<span class="${st[0]}">${v.uso_pct==null?'—':num(v.uso_pct)+'%'}</span>`)}${c('Diferença (capital − notional)',`<span class="${cls(N(v.diferenca))}">${brl(v.diferenca)}</span>`)}${c('Risco máx. das estratégias',brl(t.risco_maximo_estrategias))}${c('Calls descobertas',`<span class="${N(t.descobertas)>0?'neg':''}">${num(t.descobertas)}</span>`)}
+ ${c('Capital disponível',brl(v.capital_disponivel))}${c('Notional das puts vendidas',brl(v.notional_puts))}${c('Uso do capital',`<span class="${st[0]}">${v.uso_pct==null?'—':num(v.uso_pct)+'%'}</span>`)}${c('Diferença (capital − notional)',`<span class="${cls(N(v.diferenca))}">${brl(v.diferenca)}</span>`)}${c('Risco máx. das estratégias',brl(t.risco_maximo_estrategias))}${cardNA}${c('Calls descobertas',`<span class="${N(t.descobertas)>0?'neg':''}">${num(t.descobertas)}</span>`)}
  <p class="${st[0]}"><b>${st[1]}</b>${ex.sem_vinculo.length?` · <span class="neg">${ex.sem_vinculo.length} operação(ões) sem ativo vinculado</span>`:''}${v.ativos_sem_cotacao.length?` · <span class="neg">sem cotação: ${v.ativos_sem_cotacao.map(esc).join(', ')}</span>`:''}</p>
  <p class="aviso">Resultado total = opções encerradas + proventos líquidos + renda fixa líquida (ganhos − IR/IOF) + ações vendidas + não realizado de ações e opções abertas. Retorno = resultado total ÷ (custo das ações + aportes em renda fixa): simples, não ponderado pelo tempo. Preços das ações: última cotação cadastrada. Taxa de acerto e contagem de encerradas não incluem operações sem resultado apurado (ex.: exercício de put vendida).</p>`;}
 
