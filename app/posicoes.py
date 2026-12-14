@@ -503,6 +503,27 @@ def calcular_alavancagem(livres: dict[str, Decimal], precos: dict, rf_saldo: Dec
             "status": status, "ativos_sem_cotacao": sem_cotacao}
 
 
+def _margem_exposicao(request: Request) -> dict:
+    """Indicadores de margem (proxy_hp2) para a tela de exposição. Só leitura: não grava resultado.
+
+    Qualquer falha (parâmetros não importados, tabelas ausentes) vira indisponível, sem derrubar a exposição.
+    """
+    from datetime import date
+    from fastapi import HTTPException
+    from .margem_rotas import _montar
+    try:
+        with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            r = _montar(cur, date.today())[0]
+    except HTTPException as e:
+        return {"disponivel": False, "motivo": str(e.detail)}
+    except Exception:
+        return {"disponivel": False, "motivo": "margem indisponível (parâmetros ou tabelas não carregados)"}
+    return {"disponivel": True, "estado": r["estado"], "data_base_mt": r["data_base_mt"],
+            "margem_consumida": r["R"], "margem_excedente": r["excedente"], "aporte": r["aporte"],
+            "garantia_total_reconhecida": r["G"], "uso_pct": r["uso_pct"], "alertas": r["alertas"],
+            "metodo": r["metodo"]}
+
+
 @router.get("/exposicao")
 def exposicao(request: Request):
     with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -522,7 +543,7 @@ def exposicao(request: Request):
         px = preco_atual(precos.get(v["ativo"]))
         ativos.append({**v, "preco_atual": px, "preco_medio": _q(pms[v["ativo"]]) if v["ativo"] in pms else None,
                        "valor_livre": _q(Decimal(v["livres"]) * px) if px is not None else None})
-    return {**d, "ativos": ativos, "alavancagem": alav,
+    return {**d, "ativos": ativos, "alavancagem": alav, "margem": _margem_exposicao(request),
             "aviso": "Estimativa gerencial; a garantia exigida pela corretora/B3 não é calculada aqui. "
                      "Operação sem ativo vinculado não conta como coberta."}
 

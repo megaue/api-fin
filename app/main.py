@@ -6,6 +6,7 @@ from psycopg_pool import ConnectionPool
 
 from .analises import router as analises_router
 from .encerramento import router as encerramento_router
+from .margem_rotas import router as margem_router
 from .opcoes import router as opcoes_router
 from .painel import pagina as painel_pagina, router as painel_router
 from .posicoes import router as posicoes_router
@@ -51,6 +52,7 @@ app.include_router(encerramento_router)
 app.include_router(painel_pagina)
 app.include_router(painel_router)
 app.include_router(posicoes_router)
+app.include_router(margem_router)
 
 
 @app.get("/health")

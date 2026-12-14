@@ -1,0 +1,156 @@
+import io
+import zipfile
+from datetime import date
+from decimal import Decimal as D
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import margem_rotas
+from app.main import app
+from app.margem import MargemError, parse_mt
+from app.margem_import import ler_equivalencias_csv, ler_mt_zip
+from app.margem_servico import (aplicar_alteracoes, calcular_conta, diferenca, escolher_data, montar_posicoes,
+                                pregoes_entre, resolver_b3)
+from tests.test_margem import FX, _linhas, _mt
+
+EQ = [{"app": "LFTS11", "b3": "LFTSETF11", "valido_de": date(2026, 12, 11), "valido_ate": None}]
+
+
+def test_escolher_data_ultima_anterior_sem_aviso():
+    d, aviso = escolher_data([date(2026, 12, 10), date(2026, 12, 11)], date(2026, 12, 11))
+    assert d == date(2026, 12, 11) and aviso is None
+
+
+def test_escolher_data_defasada_gera_aviso():
+    d, aviso = escolher_data([date(2026, 12, 4)], date(2026, 12, 11))
+    assert d == date(2026, 12, 4) and aviso["codigo"] == "parametros_defasados"
+    assert aviso["defasagem_pregoes"] == 5
+
+
+def test_escolher_data_sem_parametro():
+    with pytest.raises(MargemError):
+        escolher_data([date(2026, 12, 12)], date(2026, 12, 11))
+
+
+def test_pregoes_pula_fim_de_semana():
+    assert pregoes_entre(date(2026, 12, 11), date(2026, 12, 14)) == 1
+
+
+def test_equivalencia_estrita():
+    assert resolver_b3("LFTS11", EQ, date(2026, 12, 11)) == "LFTSETF11"
+    with pytest.raises(MargemError):
+        resolver_b3("LFTS11", EQ, date(2026, 12, 10))      # ainda não vigente
+    with pytest.raises(MargemError):
+        resolver_b3("LFTS", EQ, date(2026, 12, 11))        # sem completar prefixo
+
+
+def test_alteracoes_somam_e_zeradas_saem():
+    r = aplicar_alteracoes({"A": 100, "B": -100}, [{"ticker": "b", "delta_qtd": 100}, {"ticker": "C", "delta_qtd": -5}])
+    assert r == {"A": 100, "C": -5}
+
+
+def test_calcular_conta_fixture_sem_estrategias():
+    eq = [{"app": x["b3"], "b3": x["b3"], "valido_de": date(2026, 12, 1), "valido_ate": None} for x in FX["linhas"]]
+    op = {x["b3"]: x["quantidade"] for x in FX["linhas"] if x["tipo"] == "opcao"}
+    ga = {x["b3"]: x["quantidade"] for x in FX["linhas"] if x["tipo"] == "garantia"}
+    lim = {x["b3"]: x["isin_limite"][1] for x in FX["linhas"] if x["tipo"] == "garantia"}
+    r = calcular_conta(op, ga, {}, eq, _mt(), lim, date(2026, 12, 11), date(2026, 12, 11))
+    assert r["estado"] == "ok" and D(r["R"]) == D(FX["esperado"]["R"]) and r["moeda"] == "BRL"
+    assert {a["codigo"] for a in r["alertas"]} == {"estimativa_experimental", "liquidez_nao_modelada"}
+    r2 = calcular_conta(op, ga, {}, eq, _mt(), lim, date(2026, 12, 14), date(2026, 12, 4),
+                        {"codigo": "parametros_defasados"})
+    assert r2["estado"] == "defasado"
+    assert D(diferenca(r, r)["S"]) == 0
+
+
+def test_parse_mt_ambiguos_sao_ignorados():
+    linhas = _linhas()
+    dup = [l for l in linhas if l.startswith("INSTRUMENT;")][0]
+    partes = dup.split(";")
+    partes[1] = "OUTRO-ID"
+    mt, _, _ = parse_mt(linhas + [";".join(partes), "MTM;2;;;;;"], None, "2026-12-11", ambig := set())
+    assert ambig
+    assert all(c not in mt for c in ambig)
+
+
+def test_ler_mt_zip_rejeita_membro_ausente():
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("outro.csv", "x")
+    with pytest.raises(MargemError):
+        ler_mt_zip(b.getvalue())
+    with pytest.raises(MargemError):
+        ler_mt_zip(b"nao e zip")
+
+
+def test_ler_mt_zip_fixture_e_hash_estavel():
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("MaximumTheoreticalMargin.csv", "\n".join(_linhas()))
+    a1, a2 = ler_mt_zip(b.getvalue()), ler_mt_zip(b.getvalue())
+    assert a1["sha256_conteudo"] == a2["sha256_conteudo"] and a1["data_base"] == date(2026, 12, 11)
+
+
+def test_equivalencias_csv_valida():
+    ok = "data_base;app;b3;isin;id_instrumento_mt\n2026-12-11;LFTS11;LFTSETF11;BRLFTSCTF006;X\n"
+    assert ler_equivalencias_csv(ok)[0]["b3"] == "LFTSETF11"
+    with pytest.raises(MargemError):
+        ler_equivalencias_csv("a;b\n1;2\n")
+    with pytest.raises(MargemError):
+        ler_equivalencias_csv(ok + "2026-12-11;LFTS11;OUTRO;;\n")
+
+
+# ---------- rotas ----------
+H = {"Authorization": "Bearer token-de-teste"}
+
+
+def test_rotas_exigem_token():
+    c = TestClient(app)
+    assert c.get("/v1/margem/resumo").status_code == 401
+    assert c.post("/v1/margem/simular", json={}).status_code == 401
+
+
+def test_rotas_futuras_501():
+    c = TestClient(app)
+    assert c.get("/v1/margem/estrategias", headers=H).status_code == 501
+    assert c.get("/v1/margem/cenarios", headers=H).status_code == 501
+
+
+class _Ctx:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def connection(self):
+        return self
+
+    def cursor(self, **kw):
+        return self
+
+
+class _Pool(_Ctx):
+    pass
+
+
+def test_simular_monkeypatch(monkeypatch):
+    base = {"estado": "ok", "cobertura": {}, "hipoteses": [], "alertas": [], "R": "10.0000", "G": "50.0000",
+            "L": "0.0000", "S": "40.0000", "aporte": "0.0000", "excedente": "40.0000"}
+    novo = {**base, "R": "30.0000", "S": "20.0000", "excedente": "20.0000"}
+    chamadas = []
+
+    def falso(cur, data, alteracoes=None, garantias=None):
+        chamadas.append(alteracoes)
+        return (novo if alteracoes else base), {}, {}, date(2026, 12, 11)
+
+    monkeypatch.setattr(margem_rotas, "_montar", falso)
+    monkeypatch.setattr(margem_rotas.dados, "gravar_resultado", lambda *a, **k: "uuid-1")
+    app.state.pool = app.state.write_pool = _Pool()
+    r = TestClient(app).post("/v1/margem/simular", headers=H, json={
+        "snapshot_id": "carteira-001", "alteracoes": [{"ticker": "BBASA164", "delta_qtd": -100}]})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["id"] == "uuid-1" and j["diferenca"]["R"] == "20.0000" and j["diferenca"]["S"] == "-20.0000"
+    assert j["antes"]["R"] == "10.0000" and j["depois"]["R"] == "30.0000" and j["moeda"] == "BRL"

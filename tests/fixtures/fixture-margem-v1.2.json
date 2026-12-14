@@ -1,0 +1,275 @@
+{
+  "versao": "1.2",
+  "metodo": "proxy_hp2",
+  "pregao": "2026-12-11",
+  "limites": "2026-12",
+  "linhas": [
+    {
+      "app": "VALEA598",
+      "b3": "VALEA598",
+      "tipo": "opcao",
+      "quantidade": 100,
+      "instrument": "INSTRUMENT;200003092195;8;BVMF;1,38;VALEA598",
+      "mtm": "MTM;2;0;-13,4371;;;",
+      "isin_limite": null,
+      "esperado": "0.0000"
+    },
+    {
+      "app": "CXSEX214",
+      "b3": "CXSEX214",
+      "tipo": "opcao",
+      "quantidade": 100,
+      "instrument": "INSTRUMENT;200001964595;8;BVMF;0,61;CXSEX214",
+      "mtm": "MTM;2;0;-4,2857;;;",
+      "isin_limite": null,
+      "esperado": "0.0000"
+    },
+    {
+      "app": "BBASA163",
+      "b3": "BBASA163",
+      "tipo": "opcao",
+      "quantidade": 100,
+      "instrument": "INSTRUMENT;200002907591;8;BVMF;0,46;BBASA163",
+      "mtm": "MTM;2;0;-3,4929;;;",
+      "isin_limite": null,
+      "esperado": "0.0000"
+    },
+    {
+      "app": "PETRA449",
+      "b3": "PETRA449",
+      "tipo": "opcao",
+      "quantidade": 100,
+      "instrument": "INSTRUMENT;200003217342;8;BVMF;0,37;PETRA449",
+      "mtm": "MTM;2;0;-7,6271;;;",
+      "isin_limite": null,
+      "esperado": "0.0000"
+    },
+    {
+      "app": "CXSEL234",
+      "b3": "CXSEL234",
+      "tipo": "opcao",
+      "quantidade": 100,
+      "instrument": "INSTRUMENT;200001964687;8;BVMF;0,01;CXSEL234",
+      "mtm": "MTM;2;0;-1,189;;;",
+      "isin_limite": null,
+      "esperado": "0.0000"
+    },
+    {
+      "app": "CXSEL23",
+      "b3": "CXSEL23",
+      "tipo": "opcao",
+      "quantidade": -100,
+      "instrument": "INSTRUMENT;200001965084;8;BVMF;0,01;CXSEL23",
+      "mtm": "MTM;2;0;-1,6595;;;",
+      "isin_limite": null,
+      "esperado": "165.9500"
+    },
+    {
+      "app": "AXIAA511",
+      "b3": "AXIAA511",
+      "tipo": "opcao",
+      "quantidade": -100,
+      "instrument": "INSTRUMENT;200003071594;8;BVMF;0,58;AXIAA511",
+      "mtm": "MTM;2;0;-12,2968;;;",
+      "isin_limite": null,
+      "esperado": "1229.6800"
+    },
+    {
+      "app": "CXSEA194",
+      "b3": "CXSEA194",
+      "tipo": "opcao",
+      "quantidade": -200,
+      "instrument": "INSTRUMENT;200003191214;8;BVMF;0,27;CXSEA194",
+      "mtm": "MTM;2;0;-3,1604;;;",
+      "isin_limite": null,
+      "esperado": "632.0800"
+    },
+    {
+      "app": "BBDCM153",
+      "b3": "BBDCM153",
+      "tipo": "opcao",
+      "quantidade": -100,
+      "instrument": "INSTRUMENT;200002866484;8;BVMF;0,92;BBDCM153",
+      "mtm": "MTM;2;0;-4,1315;;;",
+      "isin_limite": null,
+      "esperado": "413.1500"
+    },
+    {
+      "app": "BBSEM369",
+      "b3": "BBSEM369",
+      "tipo": "opcao",
+      "quantidade": -200,
+      "instrument": "INSTRUMENT;200002771545;8;BVMF;0,57;BBSEM369",
+      "mtm": "MTM;2;0;-6,4627;;;",
+      "isin_limite": null,
+      "esperado": "1292.5400"
+    },
+    {
+      "app": "CXSEX22",
+      "b3": "CXSEX22",
+      "tipo": "opcao",
+      "quantidade": -100,
+      "instrument": "INSTRUMENT;200001966563;8;BVMF;1,07;CXSEX22",
+      "mtm": "MTM;2;0;-4,785;;;",
+      "isin_limite": null,
+      "esperado": "478.5000"
+    },
+    {
+      "app": "VALEA601",
+      "b3": "VALEA601",
+      "tipo": "opcao",
+      "quantidade": -100,
+      "instrument": "INSTRUMENT;200002469462;8;BVMF;2,07;VALEA601",
+      "mtm": "MTM;2;0;-14,853;;;",
+      "isin_limite": null,
+      "esperado": "1485.3000"
+    },
+    {
+      "app": "BBASA164",
+      "b3": "BBASA164",
+      "tipo": "opcao",
+      "quantidade": -600,
+      "instrument": "INSTRUMENT;200003217566;8;BVMF;0,38;BBASA164",
+      "mtm": "MTM;2;0;-3,2988;;;",
+      "isin_limite": null,
+      "esperado": "1979.2800"
+    },
+    {
+      "app": "CSMGM570",
+      "b3": "CSMGM570",
+      "tipo": "opcao",
+      "quantidade": -600,
+      "instrument": "INSTRUMENT;200003155802;8;BVMF;0,65;CSMGM570",
+      "mtm": "MTM;2;0;-12,878;;;",
+      "isin_limite": null,
+      "esperado": "7726.8000"
+    },
+    {
+      "app": "CMIGB12",
+      "b3": "CMIGB12",
+      "tipo": "opcao",
+      "quantidade": -1400,
+      "instrument": "INSTRUMENT;200002594386;8;BVMF;0,35;CMIGB12",
+      "mtm": "MTM;2;0;-2,7434;;;",
+      "isin_limite": null,
+      "esperado": "3840.7600"
+    },
+    {
+      "app": "CMIG4",
+      "b3": "CMIG4",
+      "tipo": "garantia",
+      "quantidade": 1400,
+      "instrument": "INSTRUMENT;200003106918;8;BVMF;10,95;CMIG4",
+      "mtm": "MTM;2;7,665;13,6875;7,665;7,665;",
+      "isin_limite": [
+        "BRCMIGACNPR3",
+        40147000
+      ],
+      "esperado": "10731.0000",
+      "linha_instrument": 214821,
+      "linha_mtm": 214823,
+      "desagio_implicito_pct": "30.000000"
+    },
+    {
+      "app": "LFTS11",
+      "b3": "LFTSETF11",
+      "tipo": "garantia",
+      "quantidade": 70,
+      "instrument": "INSTRUMENT;200000977475;8;BVMF;164,49;LFTSETF11",
+      "mtm": "MTM;2;163,0753;166,5296;163,0753;163,0753;",
+      "isin_limite": [
+        "BRLFTSCTF006",
+        3813300
+      ],
+      "esperado": "11415.2710",
+      "linha_instrument": 449979,
+      "linha_mtm": 449981,
+      "desagio_implicito_pct": "0.860052"
+    },
+    {
+      "app": "BBAS3",
+      "b3": "BBAS3",
+      "tipo": "garantia",
+      "quantidade": 600,
+      "instrument": "INSTRUMENT;200003071996;8;BVMF;15,3;BBAS3",
+      "mtm": "MTM;2;11,475;19,125;11,475;11,475;",
+      "isin_limite": [
+        "BRBBASACNOR3",
+        91829000
+      ],
+      "esperado": "6885.0000",
+      "linha_instrument": 207242,
+      "linha_mtm": 207244,
+      "desagio_implicito_pct": "25.000000"
+    },
+    {
+      "app": "ITSA4",
+      "b3": "ITSA4",
+      "tipo": "garantia",
+      "quantidade": 700,
+      "instrument": "INSTRUMENT;200003215427;8;BVMF;12,81;ITSA4",
+      "mtm": "MTM;2;10,376;15,2439;10,376;10,376;",
+      "isin_limite": [
+        "BRITSAACNPR7",
+        69596000
+      ],
+      "esperado": "7263.2000",
+      "linha_instrument": 780936,
+      "linha_mtm": 780938,
+      "desagio_implicito_pct": "19.000781"
+    },
+    {
+      "app": "SAUD3",
+      "b3": "SAUD3",
+      "tipo": "garantia",
+      "quantidade": 500,
+      "instrument": "INSTRUMENT;200003170901;8;BVMF;15,42;SAUD3",
+      "mtm": "MTM;2;12,336;18,504;12,336;12,336;",
+      "isin_limite": [
+        "BRSAUDACNOR9",
+        16821000
+      ],
+      "esperado": "6168.0000",
+      "linha_instrument": 698084,
+      "linha_mtm": 698086,
+      "desagio_implicito_pct": "20.000000"
+    }
+  ],
+  "esperado": {
+    "R": "19244.0400",
+    "G": "42462.4710",
+    "L": "0.0000",
+    "S": "23218.4310"
+  },
+  "simulador_20261214": {
+    "R": "8787.13",
+    "L": "0",
+    "casos": [
+      [
+        "0.00",
+        "-8787.13"
+      ],
+      [
+        "10731.00",
+        "1943.87"
+      ],
+      [
+        "42462.55",
+        "33675.41"
+      ]
+    ]
+  },
+  "sha256_por_arquivo": {
+    "MT261211.zip": "5e5da70c6aed1618a8e9033e87d8728eca037748638ac6c11465b8e42b1ee626",
+    "desagios-2026-12-11.csv": "ce8c33d0702f8062f6ee0e4a9639a587f1ba44b36e8d9227504ec2aa85bd7341",
+    "Limites-2026-12.xlsx": "37d78391c4016b253f6c66ed4df2e4a123ab4420ca6dca2f9965f326a6711b15",
+    "Limites-B3.zip": "f13182371842aeee736d28ec0f25373907dbe2dc9f9d549fd3f986f5c0564407",
+    "MT261211.zip!/MaximumTheoreticalMargin.csv": "1bb02cdd90bacd75ae6baef1d41607f061ada7f514dedd26a5a36603ab7ac54c"
+  },
+  "chave_importacao_mt": [
+    "MT",
+    "2026-12-11",
+    "1",
+    "1bb02cdd90bacd75ae6baef1d41607f061ada7f514dedd26a5a36603ab7ac54c"
+  ]
+}
