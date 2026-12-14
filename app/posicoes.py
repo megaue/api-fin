@@ -509,6 +509,8 @@ def exposicao(request: Request):
         d = _exposicao(cur)
         livres = {a: Decimal(v["livres"]) for a, v in d["ativos"].items()}
         precos = _precos(cur, set(livres))
+        cur.execute("SELECT * FROM cotacoes.acao_lancamento")
+        pms = {k: q["preco_medio"] for k, q in posicao_acoes(cur.fetchall()).items() if q["quantidade"] > 0}
         cur.execute("SELECT * FROM cotacoes.rf_titulo")
         titulos = cur.fetchall()
         cur.execute("SELECT * FROM cotacoes.rf_lancamento")
@@ -518,7 +520,7 @@ def exposicao(request: Request):
     ativos = []
     for v in d["ativos"].values():
         px = preco_atual(precos.get(v["ativo"]))
-        ativos.append({**v, "preco_atual": px,
+        ativos.append({**v, "preco_atual": px, "preco_medio": _q(pms[v["ativo"]]) if v["ativo"] in pms else None,
                        "valor_livre": _q(Decimal(v["livres"]) * px) if px is not None else None})
     return {**d, "ativos": ativos, "alavancagem": alav,
             "aviso": "Estimativa gerencial; a garantia exigida pela corretora/B3 não é calculada aqui. "
