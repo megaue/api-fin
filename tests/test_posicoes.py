@@ -63,7 +63,9 @@ def test_notional_puts():
 def test_rotas_exigem_token():
     cli = TestClient(app)
     for m, u in [("get", "/painel/api/posicoes"), ("get", "/painel/api/exposicao"),
-                 ("post", "/painel/api/lancamentos/acoes"), ("get", "/painel/api/lancamentos/rf")]:
+                 ("post", "/painel/api/lancamentos/acoes"), ("get", "/painel/api/lancamentos/rf"),
+                 ("post", "/painel/api/lancamentos/opcoes"), ("get", "/painel/api/lancamentos/opcoes"),
+                 ("post", "/painel/api/lancamentos/opcoes/1/encerramento")]:
         assert getattr(cli, m)(u).status_code == 401
 
 
@@ -103,3 +105,13 @@ def test_resultado_opcoes_por_ativo_infere_pela_raiz():
               {"serie": "VALEA1", "ativo_objeto": "VALE3", "resultado": Decimal("-10")}]
     r = resultado_opcoes_por_ativo(linhas, {"CMIG3", "CMIG4", "PETR4", "VALE3"}, {"CMIG4"}, {"PETR": "PETR4"})
     assert r == {"CMIG4": Decimal("174"), "PETR4": Decimal("80"), "VALE3": Decimal("-10")}
+
+
+def test_opcoes_validacao_no_painel():
+    cli = TestClient(app, headers={"Authorization": "Bearer painel-teste"})
+    r = cli.post("/painel/api/lancamentos/opcoes", json={"data_abertura": "2026-01-01", "serie": "PETRA1",
+                                                          "tipo": "X", "quantidade": 1, "premio_unitario": 1})
+    assert r.status_code == 422
+    r = cli.post("/painel/api/lancamentos/opcoes/1/encerramento", json={"desfecho": "Recompra", "data_desfecho": "2026-01-02",
+                                                                         "taxas_totais": 0})
+    assert r.status_code == 422  # falta idempotency-key / preço

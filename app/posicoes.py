@@ -14,6 +14,8 @@ from psycopg import errors as pgerr
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator
 
+from .encerramento import EncerramentoIn, encerrar
+from .opcoes import OperacaoOpcaoIn, criar_operacao
 from .painel import SQL_PRECOS, _q, autenticar_painel, preco_atual, subjacente
 
 router = APIRouter(prefix="/painel/api", tags=["painel-posicoes"], dependencies=[Depends(autenticar_painel)])
@@ -231,6 +233,30 @@ def lancar_rf(req: RfIn, request: Request, idempotency_key: Chave = None):
             raise HTTPException(422, "título inexistente ou inativo")
     return _inserir(request, "rf_lancamento", ["titulo_id", "data", "tipo", "valor_bruto", "ir_iof", "observacao"],
                     req.model_dump(), idempotency_key, antes)
+
+
+# ---------- opções (operações simples: entrada e saída) ----------
+@router.post("/lancamentos/opcoes", status_code=201)
+def lancar_opcao(req: OperacaoOpcaoIn, request: Request):
+    """Entrada (abertura) de operação de opção; mesma regra de /v1/opcoes/operacoes (repetição = 409)."""
+    return criar_operacao(req, request)
+
+
+@router.post("/lancamentos/opcoes/{operacao_id}/encerramento")
+def encerrar_opcao(operacao_id: int, req: EncerramentoIn, request: Request,
+                   idempotency_key: Annotated[str, Header(min_length=1, max_length=200)]):
+    """Saída (recompra/venda, vencimento ou exercício), total ou parcial; mesma regra de /v1/opcoes."""
+    with request.app.state.write_pool.connection() as conn:
+        with conn.transaction():
+            return encerrar(conn, operacao_id, req, idempotency_key)
+
+
+@router.get("/lancamentos/opcoes")
+def listar_opcoes(request: Request, limit: Annotated[int, Query(ge=1, le=500)] = 200):
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM cotacoes.vw_operacao_opcao ORDER BY (desfecho IS NULL) DESC, "
+                    "data_abertura DESC, id DESC LIMIT %s", (limit,))
+        return {"itens": cur.fetchall()}
 
 
 class CancelarIn(BaseModel):

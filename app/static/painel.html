@@ -224,7 +224,7 @@ function ligar(id,rota,conv,depois){const f=$('#'+id);let chave=crypto.randomUUI
  f.onsubmit=async ev=>{ev.preventDefault();$('#'+id+'e').textContent='';const o=Object.fromEntries(new FormData(f));
   for(const k in o)if(o[k]==='')delete o[k];try{await post(rota,conv(o),chave);chave=crypto.randomUUID();(depois||lanc)();}catch(e){$('#'+id+'e').textContent=e.message;}};}
 function cancelavel(tipo,x){return x.cancelado_em?`<span class="mut">cancelado: ${esc(x.motivo_cancelamento)}</span>`:`<button class="go" title="Cancelar" aria-label="Cancelar" data-c="${tipo}/${x.id}">✖️</button>`;}
-async function lanc(){const [a,p,r,t,ps]=await Promise.all([api('lancamentos/acoes?cancelados=true'),api('lancamentos/proventos?cancelados=true'),api('lancamentos/rf?cancelados=true'),api('rf/titulos'),api('posicoes').catch(()=>({renda_fixa:[]}))]);
+async function lanc(){const [a,p,r,t,ps,op]=await Promise.all([api('lancamentos/acoes?cancelados=true'),api('lancamentos/proventos?cancelados=true'),api('lancamentos/rf?cancelados=true'),api('rf/titulos'),api('posicoes').catch(()=>({renda_fixa:[]})),api('lancamentos/opcoes').catch(()=>({itens:[]}))]);
  const nomes=Object.fromEntries(t.itens.map(x=>[x.id,x.nome])),nm=o=>{for(const k of['quantidade','preco','taxas','valor_bruto','ir','ir_iof','titulo_id'])if(k in o)o[k]=+o[k];return o;};
  const grupos={};for(const x of a.itens){(grupos[x.ativo]??=[]).push(x);}
  for(const x of p.itens)grupos[x.ativo]??=[];window._acoes=grupos;window._pv={};for(const x of p.itens)(window._pv[x.ativo]??=[]).push(x);
@@ -236,9 +236,13 @@ async function lanc(){const [a,p,r,t,ps]=await Promise.all([api('lancamentos/aco
  window._rf=porT;window._tit=Object.fromEntries(t.itens.map(x=>[x.id,x]));
  for(const x of t.itens){const ls=porT[x.id]||[],at=ls.filter(l=>!l.cancelado_em).length;
   h+=`<tr class="${x.ativo?'':'mut'}"><td>${esc(x.nome)}${x.ativo?'':' (inativo)'}</td><td>${esc(x.vencimento||'—')}</td><td>${saldos[x.nome]!=null?brl(saldos[x.nome]):'—'}</td><td>${at}${ls.length>at?` <span class="mut">(+${ls.length-at} cancelados)</span>`:''}</td><td><button class="go" title="Lançamentos" aria-label="Lançamentos" data-rf="${x.id}">📒</button></td></tr>`;}
+ h+='</table></div><h3>Opções</h3><p><button class="go" title="Nova operação de opção (entrada)" aria-label="Nova operação de opção" id="novoop">➕</button></p><div class="scroll"><table><tr><th>Série</th><th>Operação</th><th>Qtd</th><th>Prêmio</th><th>Abertura</th><th>Saída</th><th>Resultado</th><th></th></tr>';
+ window._op=Object.fromEntries(op.itens.map(x=>[x.id,x]));
+ for(const x of op.itens)h+=`<tr class="${x.desfecho?'mut':''}"><td>${esc(x.serie)}</td><td>${esc(x.lado)} ${esc(x.tipo)}</td><td>${num(x.quantidade)}</td><td>${brl(x.premio_unitario)}</td><td>${esc(x.data_abertura)}</td><td>${x.desfecho?esc(x.desfecho)+' '+esc(x.data_desfecho)+(x.preco_encerramento_unitario!=null?' @ '+brl(x.preco_encerramento_unitario):''):'em aberto'}</td><td class="${x.resultado_tributavel>0?'pos':x.resultado_tributavel<0?'neg':'mut'}">${x.resultado_tributavel!=null?brl(x.resultado_tributavel):'—'}</td><td>${x.desfecho?'':`<button class="go" title="Registrar saída" aria-label="Registrar saída" data-op="${x.id}">🔚</button>`}</td></tr>`;
  h+='</table></div>';
  $('#lanc').innerHTML=h+'<p class="aviso">Lançamentos não são apagados: em caso de erro, cancele (fica registrado) e lance de novo. Se o ativo ainda não existir, ele é cadastrado automaticamente (sem cotação; a cotação precisa ser carregada para valorizar a posição).</p>';
  document.querySelectorAll('#lanc [data-pv]').forEach(b=>b.onclick=()=>abrirModalPv(b.dataset.pv));document.querySelectorAll('#lanc [data-at]').forEach(b=>b.onclick=()=>abrirModal(b.dataset.at));$('#novoat').onclick=()=>abrirModal('');
+ document.querySelectorAll('#lanc [data-op]').forEach(b=>b.onclick=()=>abrirModalOp(+b.dataset.op));$('#novoop').onclick=()=>abrirModalOp(0);
  document.querySelectorAll('#lanc [data-rf]').forEach(b=>b.onclick=()=>abrirModalRf(b.dataset.rf));$('#novotit').onclick=()=>abrirModalRf('novo');
  ligarCancel('#lanc');if(window._modal!=null)abrirModal(window._modal);else if(window._modalRf!=null)abrirModalRf(window._modalRf);else if(window._modalPv!=null)abrirModalPv(window._modalPv);}
 function ligarCancel(raiz){document.querySelectorAll(raiz+' [data-c]').forEach(b=>b.onclick=async()=>{const m=prompt('Motivo do cancelamento:');if(!m)return;try{await post('lancamentos/'+b.dataset.c+'/cancelar',{motivo:m});lanc();}catch(e){alert(e.message);}});}
@@ -256,6 +260,17 @@ function abrirModal(at){window._modal=at;window._modalRf=null;window._modalPv=nu
  d.onclick=ev=>{if(ev.target===d)fecharModal();};$('#mfechar').onclick=fecharModal;
  ligar('fm','lancamentos/acoes',o=>{for(const k of['quantidade','preco','taxas'])if(k in o)o[k]=+o[k];if(!at)window._modal=o.ativo.toUpperCase();return o;});
  ligarCancel('#modal');}
+function abrirModalOp(id){window._modal=null;window._modalRf=null;window._modalPv=null;const m0=$('#modal');if(m0)m0.remove();
+ const x=id?window._op[id]:null,novo=!x;
+ let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">${novo?'Nova operação de opção (entrada)':'Saída — '+esc(x.serie)+' ('+esc(x.lado)+' '+esc(x.tipo)+', '+num(x.quantidade)+')'}</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
+ if(novo)h+=formulario('mo',sel('lado','Lado',[['Venda','Venda'],['Compra','Compra']])+sel('tipo','Tipo',['PUT','CALL'])+campo('serie','Série','text','size="10" required')+campo('data_abertura','Data','date',`value="${hoje()}" required`)+campo('quantidade','Qtd','number','step="any" min="0" required')+campo('premio_unitario','Prêmio unit.','number','step="any" min="0" required')+campo('strike','Strike','number','step="any" min="0"')+campo('taxas_totais','Taxas','number','step="any" min="0"')+campo('ativo_objeto','Ativo-objeto','text','size="8"')+sel('regime','Regime',['Comum','Day trade']));
+ else h+=formulario('mo',sel('desfecho','Saída',[[x.lado==='Venda'?'Recompra':'Venda',x.lado==='Venda'?'Recompra':'Venda'],['Vencimento','Vencimento'],['Exercício','Exercício']])+campo('data_desfecho','Data','date',`value="${hoje()}" required`)+campo('quantidade','Qtd (vazio = total)','number','step="any" min="0"')+campo('preco_encerramento_unitario','Preço (recompra/venda)','number','step="any" min="0"')+campo('taxas','Taxas (total do lote; parcial: só da saída)','number','step="any" min="0" value="0"')+campo('strike','Strike (exercício)','number','step="any" min="0"')+campo('custo_fiscal_acoes','Custo fiscal ações (exercício)','number','step="any" min="0"'))+'<p class="aviso">Recompra/Venda exige o preço; Exercício exige o strike; Vencimento não leva preço.</p>';
+ h+='</div>';
+ const d=document.createElement('div');d.id='modal';d.className='moverlay';d.innerHTML=h;document.body.appendChild(d);
+ d.onclick=ev=>{if(ev.target===d)fecharModal();};$('#mfechar').onclick=fecharModal;
+ const fim=()=>{fecharModal();lanc();};
+ if(novo)ligar('mo','lancamentos/opcoes',o=>{for(const k of['quantidade','premio_unitario','strike','taxas_totais'])if(k in o)o[k]=+o[k];return o;},fim);
+ else ligar('mo','lancamentos/opcoes/'+id+'/encerramento',o=>{for(const k of['quantidade','preco_encerramento_unitario','strike','custo_fiscal_acoes'])if(k in o)o[k]=+o[k];const t=+(o.taxas||0);delete o.taxas;if('quantidade' in o)o.taxas_encerramento=t;else o.taxas_totais=t;return o;},fim);}
 function abrirModalRf(id){window._modalRf=id;window._modal=null;window._modalPv=null;const m0=$('#modal');if(m0)m0.remove();
  const novo=id==='novo',tit=novo?null:window._tit[id];
  let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">${novo?'Novo título de renda fixa':'Lançamentos — '+esc(tit.nome)}</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
