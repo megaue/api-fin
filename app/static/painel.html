@@ -210,7 +210,7 @@ async function expo(){const d=await api('exposicao'),t=d.totais,v=d.alavancagem;
  if(v.ativos_sem_cotacao.length)h+=`<p class="neg">Sem cotação (não entram no capital): ${v.ativos_sem_cotacao.map(esc).join(', ')}.</p>`;
  const m=d.margem;
  h+='<h3>Margem estimada (B3)</h3>';
- if(!m||!m.disponivel)h+=`<p class="mut">Margem indisponível: ${esc(m?m.motivo:'')}</p>`;
+ if(!m||!m.disponivel)h+=`<div class="card">Margem consumida<b class="mut">—</b></div><div class="card">Margem excedente<b class="mut">—</b></div><div class="card">Garantia total reconhecida<b class="mut">—</b></div><p class="mut">Margem indisponível: ${esc(m?m.motivo:'')}. Importe os parâmetros (MT, limites, equivalências e garantias) para calcular.</p>`;
  else{h+=`<div class="card">Margem consumida<b>${brl(m.margem_consumida)}</b></div><div class="card">Margem excedente<b><span class="${+m.margem_excedente>0?'pos':'mut'}">${brl(m.margem_excedente)}</span></b></div><div class="card">Garantia total reconhecida<b>${brl(m.garantia_total_reconhecida)}</b></div>`;
   if(+m.aporte>0)h+=`<p class="neg"><b>Aporte necessário estimado: ${brl(m.aporte)}</b></p>`;
   h+=`<p class="mut">Uso: ${m.uso_pct==null?'—':num(m.uso_pct)+'%'} · método ${esc(m.metodo)} · parâmetros de ${esc(m.data_base_mt)}${m.estado!=='ok'?' · <b class="neg">'+esc(m.estado)+'</b>':''}</p>`;
