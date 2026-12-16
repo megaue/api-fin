@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 from .config import settings
 
 _bearer = HTTPBearer(auto_error=False)
+ABAS_PAINEL = {"", "abertas", "ir", "historico", "posicoes", "exposicao", "lancamentos"}
 _HTML = Path(__file__).parent / "static" / "painel.html"
 
 ALIQUOTAS = {"swing": Decimal("0.15"), "day": Decimal("0.20")}
@@ -37,7 +38,15 @@ router = APIRouter(prefix="/painel/api", tags=["painel"], dependencies=[Depends(
 
 
 @pagina.get("/painel", response_class=HTMLResponse, include_in_schema=False)
-def painel_html():
+@pagina.get(
+    "/painel/{aba}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
+def painel_html(aba: str = ""):
+    # SPA: cada aba tem URL própria (/painel/lancamentos etc.); o JS lê o caminho
+    if aba not in ABAS_PAINEL:
+        raise HTTPException(404, "aba inexistente")
     return HTMLResponse(_HTML.read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
 
 
@@ -139,13 +148,23 @@ def historico(request: Request):
                       "imposto_devido": l["imposto_devido"],
                       "swing": l["categorias"]["swing"]["resultado"], "day": l["categorias"]["day"]["resultado"],
                       "operacoes": [o for o in com if o["data_desfecho"].strftime("%Y-%m") == l["mes"]]})
-    return {"meses": itens}
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("""SELECT r.estrategia_id, r.nome, r.ativo_objeto, s.situacao, r.resultado_realizado, r.pernas_abertas,
+                              r.pernas_encerradas, r.pernas_revisar, r.parcial, r.data_ultimo_desfecho
+                       FROM cotacoes.vw_estrategia_resultado r
+                       JOIN cotacoes.vw_estrategia_opcao s ON s.id = r.estrategia_id
+                       ORDER BY r.data_ultimo_desfecho DESC NULLS LAST, r.estrategia_id DESC""")
+        estrategias = cur.fetchall()
+    return {"meses": itens, "estrategias": estrategias}
 
 
 SQL_ABERTAS = """
 SELECT v.id, v.serie, v.tipo, v.lado, v.regime, v.data_abertura, v.quantidade, v.premio_unitario, v.taxas_totais,
-       a.vencimento, coalesce(v.strike, a.strike) AS strike
-FROM cotacoes.vw_operacao_opcao v LEFT JOIN cotacoes.ativo a ON a.codigo = v.serie
+       a.vencimento, coalesce(v.strike, a.strike) AS strike, o.estrategia_id, g.nome AS estrategia_nome
+FROM cotacoes.vw_operacao_opcao v
+JOIN cotacoes.operacao_opcao o ON o.id = v.id
+LEFT JOIN cotacoes.estrategia_opcao g ON g.id = o.estrategia_id
+LEFT JOIN cotacoes.ativo a ON a.codigo = v.serie
 WHERE v.desfecho IS NULL ORDER BY v.data_abertura, v.id
 """
 SQL_PRECOS = """
@@ -302,7 +321,7 @@ def abertas(request: Request):
             atual = {r["id"]: r["atualizado_em"] for r in cur.fetchall()}
             for e in ests:
                 e["atualizado_em"] = atual.get(e["id"])
-            cur.execute("SELECT * FROM cotacoes.estrategia_opcao_perna WHERE estrategia_id = ANY(%s) ORDER BY id",
+            cur.execute("SELECT * FROM cotacoes.vw_estrategia_opcao_perna WHERE estrategia_id = ANY(%s) ORDER BY operacao_opcao_id",
                         ([e["id"] for e in ests],))
             for p in cur.fetchall():
                 pernas.setdefault(p["estrategia_id"], []).append(p)
@@ -320,13 +339,15 @@ def abertas(request: Request):
         precos = {r["codigo"]: r for r in cur.fetchall()} if series else {}
 
     ja_em_estrategia = {p["operacao_opcao_id"] for ps in pernas.values() for p in ps if p["operacao_opcao_id"]}
+    ids_est = {e["id"] for e in ests}
     itens_simples = []
     for o in simples:
         pr = precos.get(o["serie"])
         at = preco_atual(pr)
         itens_simples.append({**o, "preco_atual": at, "cotacao_em": pr["intervalo_em"] if pr else None,
                               "resultado_nao_realizado": marcar(o["lado"], o["quantidade"], o["premio_unitario"], at),
-                              "em_estrategia": o["id"] in ja_em_estrategia,
+                              "em_estrategia": o["estrategia_id"] in ids_est,
+                              "ex_estrategia": o["estrategia_nome"] if o["estrategia_id"] not in ids_est else None,
                               **subjacente(o["serie"], o["strike"], candidatos, precos)})
     itens_est = [analisar_estrategia(e, pernas.get(e["id"], []), precos, lotes) for e in ests]
     for ie in itens_est:

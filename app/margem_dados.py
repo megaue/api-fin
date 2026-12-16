@@ -60,17 +60,15 @@ def carregar_opcoes(cur) -> tuple[dict[str, int], dict[str, int]]:
     """(líquido por série, série -> id da estratégia aberta). Compra +q, venda −q."""
     cur.execute(SQL_EXPO_OPS)
     ops = cur.fetchall()
-    cur.execute("SELECT p.operacao_opcao_id, p.estrategia_id FROM cotacoes.estrategia_opcao_perna p "
-                "JOIN cotacoes.vw_estrategia_opcao e ON e.id = p.estrategia_id "
-                "WHERE e.situacao = 'Em aberto' AND p.operacao_opcao_id IS NOT NULL")
-    em_est = {r["operacao_opcao_id"]: r["estrategia_id"] for r in cur.fetchall()}
+    cur.execute("SELECT id FROM cotacoes.vw_estrategia_opcao WHERE situacao = 'Em aberto'")
+    abertas = {r["id"] for r in cur.fetchall()}
     liquido: dict[str, int] = {}
     estr: dict[str, int] = {}
     for o in ops:
         q = int(Decimal(o["quantidade"]))
         liquido[o["serie"]] = liquido.get(o["serie"], 0) + (q if o["lado"] == "Compra" else -q)
-        if o["id"] in em_est:
-            estr[o["serie"]] = em_est[o["id"]]
+        if o["estrategia_id"] in abertas:
+            estr[o["serie"]] = o["estrategia_id"]
     return {k: v for k, v in liquido.items() if v != 0}, estr
 
 

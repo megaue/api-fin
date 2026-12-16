@@ -78,9 +78,8 @@ def _linha(cur, id_: int) -> dict:
 
 
 def _estrategias(cur, id_: int) -> list[dict]:
-    cur.execute("SELECT e.id, e.nome, e.situacao FROM cotacoes.estrategia_opcao e "
-                "WHERE e.id IN (SELECT estrategia_id FROM cotacoes.estrategia_opcao_perna WHERE operacao_opcao_id = %s) "
-                "ORDER BY e.id", (id_,))
+    cur.execute("SELECT v.id, v.nome, v.situacao FROM cotacoes.vw_estrategia_opcao v "
+                "WHERE v.id = (SELECT estrategia_id FROM cotacoes.operacao_opcao WHERE id = %s)", (id_,))
     return cur.fetchall()
 
 
@@ -91,18 +90,6 @@ def _resposta(cur, encerrada_id: int, origem_id: int, repetida: bool) -> dict:
     out["estrategias"] = _estrategias(cur, origem_id)
     out["repetida"] = repetida
     return out
-
-
-def _atualiza_estrategias(cur, origem_id: int) -> None:
-    """Encerra a estratégia só quando TODAS as pernas têm lote vinculado e esse lote já tem desfecho.
-    Perna sem vínculo (não executada/não ligada) ou com lote em aberto (inclui saldo de parcial) mantém 'Em aberto'."""
-    cur.execute(
-        "UPDATE cotacoes.estrategia_opcao e SET situacao = 'Encerrada', atualizado_em = now() "
-        "WHERE e.situacao <> 'Encerrada' "
-        "  AND e.id IN (SELECT estrategia_id FROM cotacoes.estrategia_opcao_perna WHERE operacao_opcao_id = %s) "
-        "  AND NOT EXISTS (SELECT 1 FROM cotacoes.estrategia_opcao_perna p "
-        "                  LEFT JOIN cotacoes.operacao_opcao o ON o.id = p.operacao_opcao_id "
-        "                  WHERE p.estrategia_id = e.id AND (o.id IS NULL OR o.desfecho IS NULL))", (origem_id,))
 
 
 def _rateio(total: Decimal, parte: Decimal, todo: Decimal) -> tuple[Decimal, Decimal]:
@@ -191,12 +178,13 @@ def encerrar(conn, id_: int, req: EncerramentoIn, chave: str) -> dict:
                 cur.execute(
                     "INSERT INTO cotacoes.operacao_opcao (lado, data_abertura, data_desfecho, serie, tipo, regime, "
                     "desfecho, quantidade, premio_unitario, preco_encerramento_unitario, strike, taxas_totais, "
-                    "custo_fiscal_acoes, sequencia, lote_origem_id) "
-                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                    "custo_fiscal_acoes, sequencia, lote_origem_id, ativo_objeto, ativo_objeto_origem, estrategia_id) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
                     [lote["lado"], lote["data_abertura"], campos["data_desfecho"], lote["serie"], lote["tipo"],
                      lote["regime"], campos["desfecho"], qtd, lote["premio_unitario"],
                      campos["preco_encerramento_unitario"], campos["strike"], campos["taxas_totais"],
-                     campos["custo_fiscal_acoes"], seq, id_])
+                     campos["custo_fiscal_acoes"], seq, id_, lote["ativo_objeto"], lote["ativo_objeto_origem"],
+                     lote["estrategia_id"]])
                 encerrada = cur.fetchone()["id"]
                 cur.execute("UPDATE cotacoes.operacao_opcao SET quantidade=%s, taxas_totais=%s, atualizado_em=now() "
                             "WHERE id=%s", (saldo - qtd, taxas_saldo, id_))
@@ -205,8 +193,6 @@ def encerrar(conn, id_: int, req: EncerramentoIn, chave: str) -> dict:
                         "VALUES (%s,%s,%s,%s,%s)", (chave, h, id_, encerrada, parcial))
         except pgerr.UniqueViolation as e:
             raise HTTPException(409, f"conflito de unicidade ({e.diag.constraint_name}); repita a solicitação")
-        if not parcial:
-            _atualiza_estrategias(cur, id_)
         return _resposta(cur, encerrada, id_, False)
 
 

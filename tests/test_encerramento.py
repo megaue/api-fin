@@ -136,18 +136,32 @@ def test_exercicio_call_vendida_exige_custo_fiscal(conn):
 
 
 @pytest.mark.integration
-def test_estrategia_so_encerra_com_todas_as_pernas(conn):
+def test_estrategia_desmonta_uma_perna_por_vez(conn):
     a, b = novo(conn, serie="ZZA"), novo(conn, serie="ZZB")
     eid = conn.execute("INSERT INTO cotacoes.estrategia_opcao (nome,ativo_objeto,data_entrada,vencimento) "
                        "VALUES ('t','ZZ','2026-12-01','2026-12-18') RETURNING id").fetchone()[0]
-    for n, o in (("ZZA", a), ("ZZB", b)):
-        conn.execute("INSERT INTO cotacoes.estrategia_opcao_perna (estrategia_id,lado,tipo,serie,strike,qtd_planejada,"
-                     "premio_indicativo,qtd_executada,preco_executado,operacao_opcao_id) "
-                     "VALUES (%s,'Venda','CALL',%s,10,100,0.12,100,0.12,%s)", (eid, n, o))
-    r = encerrar(conn, a, req(), "s1")
-    sit = lambda: conn.execute("SELECT situacao FROM cotacoes.estrategia_opcao WHERE id=%s", (eid,)).fetchone()[0]
+    conn.execute("UPDATE cotacoes.operacao_opcao SET estrategia_id=%s WHERE id = ANY(%s)", (eid, [a, b]))
+    sit = lambda: conn.execute("SELECT situacao FROM cotacoes.vw_estrategia_opcao WHERE id=%s", (eid,)).fetchone()[0]
     assert sit() == "Em aberto"
+    encerrar(conn, a, req(), "s1")
+    assert sit() == "Desmontada parcialmente"
     encerrar(conn, b, req(), "s2")
     assert sit() == "Encerrada"
-    assert conn.execute("SELECT qtd_executada,preco_executado FROM cotacoes.estrategia_opcao_perna "
-                        "WHERE estrategia_id=%s", (eid,)).fetchall() == [(100, D("0.12"))] * 2
+    # estrategia_id permanece nas linhas (histórico)
+    assert conn.execute("SELECT count(*) FROM cotacoes.operacao_opcao WHERE estrategia_id=%s", (eid,)).fetchone()[0] == 2
+
+
+@pytest.mark.integration
+def test_resultado_da_estrategia_soma_pernas(conn):
+    conn.execute((Path(__file__).parent.parent / "sql" / "011_estrategia_resultado.sql").read_text())
+    a, b = novo(conn, serie="ZZRA"), novo(conn, lado="Compra", serie="ZZRB")
+    eid = conn.execute("INSERT INTO cotacoes.estrategia_opcao (nome,ativo_objeto,data_entrada,vencimento) "
+                       "VALUES ('r','ZZ','2026-12-01','2026-12-18') RETURNING id").fetchone()[0]
+    conn.execute("UPDATE cotacoes.operacao_opcao SET estrategia_id=%s WHERE id = ANY(%s)", (eid, [a, b]))
+    res = lambda: conn.execute("SELECT resultado_realizado, pernas_abertas, pernas_encerradas, parcial "
+                               "FROM cotacoes.vw_estrategia_resultado WHERE estrategia_id=%s", (eid,)).fetchone()
+    assert res() == (D("0.00"), 2, 0, True)
+    encerrar(conn, a, req(), "r1")                       # Venda 0,12 recomprada a 0,03 → +9,00
+    assert res() == (D("9.00"), 1, 1, True)
+    encerrar(conn, b, req(desfecho="Venda", preco_encerramento_unitario="0.02"), "r2")   # Compra 0,12 vendida a 0,02 → −10,00
+    assert res() == (D("-1.00"), 0, 2, False)

@@ -6,7 +6,7 @@ from app.main import app
 
 OP = {"data_abertura": "2026-12-01", "serie": "vale1", "tipo": "call", "quantidade": 100, "premio_unitario": 0.5}
 EST = {"nome": "t", "ativo_objeto": "abev3", "data_entrada": "2026-12-01", "vencimento": "2026-12-18",
-       "pernas": [{"lado": "Venda", "tipo": "CALL", "serie": "A1", "strike": 15, "qtd_planejada": 100}]}
+       "pernas": [{"lado": "Venda", "tipo": "CALL", "serie": "A1", "strike": 15, "quantidade": 100, "premio_unitario": 0.5}]}
 H = {"Authorization": f"Bearer {settings.api_token}"}
 
 

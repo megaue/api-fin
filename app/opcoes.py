@@ -130,11 +130,8 @@ class PernaIn(BaseModel):
     tipo: Tipo
     serie: str = Field(pattern=_SERIE, max_length=30)
     strike: Decimal = Field(ge=0)
-    qtd_planejada: Decimal = Field(gt=0)
-    premio_indicativo: Decimal | None = Field(default=None, ge=0)
-    qtd_executada: Decimal | None = Field(default=None, ge=0)
-    preco_executado: Decimal | None = Field(default=None, ge=0)
-    operacao_opcao_id: int | None = None
+    quantidade: Decimal = Field(gt=0)
+    premio_unitario: Decimal = Field(ge=0)
 
     _up = field_validator("serie", "tipo", mode="before")(_upper)
 
@@ -144,7 +141,6 @@ class EstrategiaOpcaoIn(BaseModel):
     ativo_objeto: str = Field(min_length=1, max_length=20)
     corretora: str | None = None
     conta: str | None = None
-    situacao: str = "Em aberto"
     data_entrada: date
     vencimento: date
     status_ordem: str | None = None
@@ -168,16 +164,16 @@ class EstrategiaOpcaoIn(BaseModel):
         return self
 
 
-_COLS_EST = ("nome, ativo_objeto, corretora, conta, situacao, data_entrada, vencimento, status_ordem, "
+_COLS_EST = ("nome, ativo_objeto, corretora, conta, data_entrada, vencimento, status_ordem, "
              "efetivo_corretora, preco_medio, resultado_aberto, credito_alvo_unitario, pop, observacoes")
-_COLS_PERNA = ("lado, tipo, serie, strike, qtd_planejada, premio_indicativo, qtd_executada, preco_executado, "
-               "operacao_opcao_id")
+_COLS_PERNA_VIEW = ("operacao_opcao_id, lado, tipo, serie, strike, qtd_planejada, premio_indicativo, "
+                    "qtd_executada, preco_executado")
 
 
 def _pernas_de(cur, ids: list[int]) -> dict[int, list[dict]]:
     cur.execute(
-        "SELECT id, estrategia_id, " + _COLS_PERNA + " FROM cotacoes.estrategia_opcao_perna "
-        "WHERE estrategia_id = ANY(%s) ORDER BY estrategia_id, id", (ids,))
+        "SELECT estrategia_id, " + _COLS_PERNA_VIEW + " FROM cotacoes.vw_estrategia_opcao_perna "
+        "WHERE estrategia_id = ANY(%s) ORDER BY estrategia_id, operacao_opcao_id", (ids,))
     por: dict[int, list[dict]] = {}
     for r in cur.fetchall():
         por.setdefault(r.pop("estrategia_id"), []).append(r)
@@ -185,11 +181,11 @@ def _pernas_de(cur, ids: list[int]) -> dict[int, list[dict]]:
 
 
 @router.post("/estrategias", status_code=201,
-             responses={409: {"description": "Estratégia já cadastrada (nome, ativo_objeto, data_entrada)"},
-                        422: {"description": "operacao_opcao_id inexistente ou dados inválidos"}})
+             responses={409: {"description": "Estratégia ou perna já cadastrada"},
+                        422: {"description": "ativo_objeto inexistente ou dados inválidos"}})
 def criar_estrategia(req: EstrategiaOpcaoIn, request: Request):
+    """Cria a estratégia composta de uma vez: cabeçalho + uma linha em operacao_opcao por perna."""
     marcas = ", ".join(["%s"] * len(_COLS_EST.split(",")))
-    marcas_p = ", ".join(["%s"] * (len(_COLS_PERNA.split(",")) + 1))
     try:
         with request.app.state.write_pool.connection() as conn:
             with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -199,13 +195,15 @@ def criar_estrategia(req: EstrategiaOpcaoIn, request: Request):
                 id_ = cur.fetchone()["id"]
                 for p in req.pernas:
                     cur.execute(
-                        f"INSERT INTO cotacoes.estrategia_opcao_perna (estrategia_id, {_COLS_PERNA}) "
-                        f"VALUES ({marcas_p})",
-                        [id_, *(getattr(p, c.strip()) for c in _COLS_PERNA.split(","))])
+                        "INSERT INTO cotacoes.operacao_opcao (lado, data_abertura, serie, tipo, regime, quantidade, "
+                        "premio_unitario, strike, ativo_objeto, ativo_objeto_origem, estrategia_id) "
+                        "VALUES (%s, %s, %s, %s, 'Comum', %s, %s, %s, %s, 'informado', %s)",
+                        (p.lado, req.data_entrada, p.serie, p.tipo, p.quantidade, p.premio_unitario, p.strike,
+                         req.ativo_objeto, id_))
     except pgerr.UniqueViolation:
-        raise HTTPException(409, "estratégia já cadastrada (nome, ativo_objeto, data_entrada)")
+        raise HTTPException(409, "estratégia (nome, ativo_objeto, data_entrada) ou perna já cadastrada")
     except pgerr.ForeignKeyViolation:
-        raise HTTPException(422, "operacao_opcao_id inexistente")
+        raise HTTPException(422, f"ativo_objeto '{req.ativo_objeto}' não cadastrado como ativo-objeto")
     except pgerr.CheckViolation as e:
         raise HTTPException(422, f"dados violam regra do banco: {e.diag.constraint_name}")
     return _detalhe(request, id_)
@@ -215,10 +213,23 @@ def _detalhe(request: Request, id_: int) -> dict:
     with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM cotacoes.vw_estrategia_opcao WHERE id = %s", (id_,))
         e = cur.fetchone()
-        if e is None:  # só ocorre se não houver pernas (a view usa INNER JOIN)
+        if e is None:
             raise HTTPException(404, "estratégia não encontrada")
         e["perna_detalhe"] = _pernas_de(cur, [id_]).get(id_, [])
+        cur.execute("SELECT * FROM cotacoes.vw_estrategia_resultado WHERE estrategia_id = %s", (id_,))
+        e["resultado"] = cur.fetchone()
         return e
+
+
+@router.get("/estrategias/{id_}/resultado", responses={404: {"description": "Estratégia não encontrada"}})
+def resultado_estrategia(id_: int, request: Request):
+    """Resultado realizado da estratégia (soma das pernas já encerradas). `parcial=true` enquanto houver perna em aberto."""
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM cotacoes.vw_estrategia_resultado WHERE estrategia_id = %s", (id_,))
+        r = cur.fetchone()
+        if r is None:
+            raise HTTPException(404, "estratégia não encontrada")
+        return r
 
 
 @router.get("/estrategias")

@@ -115,3 +115,11 @@ def test_opcoes_validacao_no_painel():
     r = cli.post("/painel/api/lancamentos/opcoes/1/encerramento", json={"desfecho": "Recompra", "data_desfecho": "2026-01-02",
                                                                          "taxas_totais": 0})
     assert r.status_code == 422  # falta idempotency-key / preço
+
+
+def test_equivalencia_manual_normaliza_e_valida():
+    from app.posicoes import EquivalenciaIn
+    e = EquivalenciaIn(app=" valea601 ", id_mt=" 123 ")
+    assert e.app == "VALEA601" and e.b3 is None and e.id_mt == "123"
+    with pytest.raises(ValueError):
+        EquivalenciaIn(app="VALEA601", id_mt="")

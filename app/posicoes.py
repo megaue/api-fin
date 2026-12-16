@@ -15,7 +15,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator
 
 from .encerramento import EncerramentoIn, encerrar
-from .opcoes import OperacaoOpcaoIn, criar_operacao
+from .opcoes import EstrategiaOpcaoIn, OperacaoOpcaoIn, criar_estrategia, criar_operacao
 from .painel import SQL_PRECOS, _q, autenticar_painel, preco_atual, subjacente
 
 router = APIRouter(prefix="/painel/api", tags=["painel-posicoes"], dependencies=[Depends(autenticar_painel)])
@@ -242,6 +242,12 @@ def lancar_opcao(req: OperacaoOpcaoIn, request: Request):
     return criar_operacao(req, request)
 
 
+@router.post("/lancamentos/estrategias", status_code=201)
+def lancar_estrategia(req: EstrategiaOpcaoIn, request: Request):
+    """Operação composta: cabeçalho + todas as pernas de uma vez (sem pernas pendentes)."""
+    return criar_estrategia(req, request)
+
+
 @router.post("/lancamentos/opcoes/{operacao_id}/encerramento")
 def encerrar_opcao(operacao_id: int, req: EncerramentoIn, request: Request,
                    idempotency_key: Annotated[str, Header(min_length=1, max_length=200)]):
@@ -257,6 +263,54 @@ def listar_opcoes(request: Request, limit: Annotated[int, Query(ge=1, le=500)] =
         cur.execute("SELECT * FROM cotacoes.vw_operacao_opcao ORDER BY (desfecho IS NULL) DESC, "
                     "data_abertura DESC, id DESC LIMIT %s", (limit,))
         return {"itens": cur.fetchall()}
+
+
+@router.get("/margem/equivalencias/pendentes")
+def equivalencias_pendentes(request: Request):
+    """Séries de opções abertas e ativos em garantia sem equivalência ativa (impedem a margem estimada).
+
+    Cada item traz ``sugestao_id_mt`` quando o mesmo código existe na importação MT mais recente.
+    """
+    from . import margem_dados as dados
+    from .margem_rotas import CONTA
+    hoje = date.today()
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        equiv = dados.carregar_equivalencias(cur)
+        opcoes, _ = dados.carregar_opcoes(cur)
+        garantias = dados.carregar_garantias(cur, CONTA, hoje)
+        ativas = {e["app"] for e in equiv if e["valido_de"] <= hoje and (e["valido_ate"] is None or e["valido_ate"] >= hoje)}
+        faltam = sorted({c for c in [*opcoes, *garantias] if c not in ativas})
+        mt: dict = {}
+        datas = dados.datas_mt(cur) if faltam else []
+        if datas:
+            mt, _ = dados.carregar_mt(cur, max(datas))
+    return {"itens": [{"app": c, "tipo": "opcao" if c in opcoes else "garantia",
+                       "sugestao_id_mt": mt[c].id if c in mt else None} for c in faltam]}
+
+
+class EquivalenciaIn(BaseModel):
+    app: str = Field(min_length=1, max_length=40)
+    b3: str | None = Field(default=None, max_length=40)
+    id_mt: str = Field(min_length=1, max_length=40)
+    valido_de: date | None = None
+
+    @field_validator("app", "b3", "id_mt")
+    @classmethod
+    def _limpa(cls, v):
+        return v.strip().upper() if v is not None else v
+
+
+@router.post("/margem/equivalencias")
+def informar_equivalencia(req: EquivalenciaIn, request: Request):
+    """Cadastro manual de equivalência app → B3/MT (b3 vazio = mesmo código do app)."""
+    from . import margem_dados as dados
+    linha = {"app": req.app, "b3": req.b3 or req.app, "isin": None, "id_mt": req.id_mt,
+             "valido_de": req.valido_de or date.today()}
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        n = dados.gravar_equivalencias(cur, [linha], "painel")
+    if n == 0:
+        raise HTTPException(409, "já existe equivalência com essa data de início para esse código")
+    return {"gravadas": n, **{k: str(v) for k, v in linha.items() if v is not None}}
 
 
 class CancelarIn(BaseModel):
@@ -399,7 +453,7 @@ def posicoes(request: Request):
 
 
 SQL_EXPO_OPS = """
-SELECT v.id, v.serie, v.tipo, v.lado, v.quantidade, v.premio_unitario, o.ativo_objeto, o.ativo_objeto_origem,
+SELECT v.id, v.serie, v.tipo, v.lado, v.quantidade, v.premio_unitario, o.ativo_objeto, o.ativo_objeto_origem, o.estrategia_id,
        a.vencimento, coalesce(v.strike, a.strike) AS strike
 FROM cotacoes.vw_operacao_opcao v
 JOIN cotacoes.operacao_opcao o ON o.id = v.id
@@ -415,22 +469,14 @@ def _exposicao(cur) -> dict:
     ops = cur.fetchall()
     cur.execute("SELECT * FROM cotacoes.vw_estrategia_opcao WHERE situacao = 'Em aberto' ORDER BY vencimento, id")
     ests = cur.fetchall()
-    pernas: dict[int, list[dict]] = {}
-    if ests:
-        cur.execute("SELECT p.*, a.vencimento AS venc_serie FROM cotacoes.estrategia_opcao_perna p "
-                    "LEFT JOIN cotacoes.ativo a ON a.codigo = p.serie WHERE p.estrategia_id = ANY(%s)",
-                    ([e["id"] for e in ests],))
-        for p in cur.fetchall():
-            pernas.setdefault(p["estrategia_id"], []).append(p)
+    ids_est = {e["id"] for e in ests}
     cur.execute("SELECT codigo FROM cotacoes.ativo WHERE strike IS NULL")
     candidatos = [r["codigo"] for r in cur.fetchall()]
     precos = _precos(cur, set(candidatos) | {o["serie"] for o in ops})
-    abertas_ids = {o["id"] for o in ops}
-    em_estrategia = {p["operacao_opcao_id"] for ps in pernas.values() for p in ps if p["operacao_opcao_id"]}
 
     cv, cc, pv, sem = [], [], [], []
     for o in ops:
-        if o["id"] in em_estrategia:
+        if o["estrategia_id"] in ids_est:  # estratégia íntegra: entra pelo bloco de estratégias
             continue
         item = {"ativo": o["ativo_objeto"], "qtd": Decimal(o["quantidade"]), "strike": o["strike"],
                 "vencimento": o["vencimento"], "premio": o["premio_unitario"]}
@@ -445,17 +491,12 @@ def _exposicao(cur) -> dict:
             pv.append(item)
     estr = []
     for e in ests:
-        for p in pernas.get(e["id"], []):
-            if p["operacao_opcao_id"]:
-                if p["operacao_opcao_id"] not in abertas_ids:
-                    continue
-                q = next(Decimal(o["quantidade"]) for o in ops if o["id"] == p["operacao_opcao_id"])
-            else:
-                q = Decimal(p["qtd_executada"] or 0)
+        for p in (o for o in ops if o["estrategia_id"] == e["id"]):
+            q = Decimal(p["quantidade"])
             if q <= 0:
                 continue
-            item = {"ativo": e["ativo_objeto"], "qtd": q, "strike": p["strike"], "vencimento": p["venc_serie"],
-                    "premio": p["preco_executado"]}
+            item = {"ativo": e["ativo_objeto"], "qtd": q, "strike": p["strike"], "vencimento": p["vencimento"],
+                    "premio": p["premio_unitario"]}
             if p["tipo"] == "CALL":
                 (cv if p["lado"] == "Venda" else cc).append(item)
             elif p["lado"] == "Venda":
