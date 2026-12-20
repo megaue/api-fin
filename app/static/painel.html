@@ -22,6 +22,8 @@ tr:hover td{background:#1d222d}
 .card{vertical-align:top;min-height:92px;background:var(--row);border:1px solid var(--bd);border-radius:12px;padding:12px 18px;display:inline-block;margin:0 10px 12px 0;color:var(--mut);font-size:12px;min-width:150px}
 .est{display:block;width:100%;box-sizing:border-box;background:var(--row);border:1px solid var(--bd);border-radius:12px;padding:12px 16px;margin:0 0 12px;font-size:13px}
 .est>div{margin:6px 0}
+.nota{display:inline-block;position:relative;vertical-align:middle}.nota summary{list-style:none;cursor:pointer;width:18px;height:18px;line-height:18px;text-align:center;border-radius:50%;background:var(--warn);color:#000;font-weight:700;font-size:12px}.nota summary::-webkit-details-marker{display:none}.nota span{position:absolute;left:24px;top:-4px;z-index:5;white-space:nowrap;background:var(--panel);border:1px solid var(--bd);border-radius:8px;padding:4px 8px;font-size:12px;color:var(--fg)}
+.tri{display:flex;gap:10px;flex-wrap:wrap}.tri>div{flex:1;min-width:120px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:8px 12px;font-size:12px}.tri b{display:block;font-size:20px;margin:2px 0}
 .card b{display:block;font-size:22px;color:var(--fg);margin-top:2px}
 .card.alerta{background:var(--neg);border-color:var(--neg);color:#fff}.card.alerta b,.card.alerta span{color:#fff}
 .aviso{color:var(--warn);background:#2a2412;border:1px solid #4a3d16;border-radius:10px;padding:10px 12px;font-size:12px}
@@ -98,20 +100,19 @@ $('#atualizar').onclick=async()=>{const b=$('#atualizar');b.disabled=true;b.text
 function aba(a,empurrar=true){abaAtiva=a;if(empurrar){const u='/painel'+(ROTAS[a]?'/'+ROTAS[a]:'');if(location.pathname!==u)history.pushState(null,'',u);}document.title='Painel · '+(document.querySelector('nav button[data-a="'+a+'"]')?.title||'');document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.a==a);if(b.dataset.a==a)$('#atual').textContent=b.title;});
  for(const s of['dash','abertas','ir','hist','pos','expo','lanc'])$('#'+s).hidden=s!=a;return ({dash,abertas,ir,hist,pos,expo,lanc})[a]().catch(e=>{$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>';});}
 const hora=v=>v?esc(String(v).replace('T',' ').slice(0,16)):'—';
-function estrategia(e){const dm=e.desmonte,re=e.realizado,inf=e.informado;
- const pern=e.pernas_detalhe.map(p=>`<tr><td>${esc(p.lado)} ${esc(p.tipo)} ${esc(p.serie)}</td><td>${esc(p.vencimento)}</td><td>${p.strike??'—'}</td><td>${brl(p.preco_ativo)}${pctv(p.var_ativo_strike_pct)}</td><td>${brl(p.preco_atual)}${pct(p.resultado_nao_realizado,p.preco_entrada,p.qtd_aberta)}<br><span class="mut">${p.preco_atual_fonte?esc(p.preco_atual_fonte)+' '+hora(p.preco_atual_em):'sem cotação'}</span></td><td>${p.qtd_aberta}</td><td>${brl(p.preco_entrada)}<br><span class="mut">${p.entrada_fonte==='executado'?'executado':'planejado (pendente)'}</span></td><td>${val(p.resultado_nao_realizado)}</td><td>${p.saida.ok?brl(p.saida.preco)+' <span class="mut">'+p.saida.lado_oferta+'</span>':'<span class="mut">'+esc(p.saida.motivo||'—')+'</span>'}</td></tr>`).join('');
- const credito=dm.disponivel&&dm.captura_credito_pct!=null,custo=Number(dm.custo_liquido_saida);
- const pagar=!dm.disponivel?'':credito?(custo>0?`<div>Para desmontar, você pagaria: <b class="neg">${brl(custo)}</b> <span class="mut">(recebeu ${brl(e.credito_total)} de crédito)</span></div>`:custo<0?`<div>Ao desmontar, você receberia: <b class="pos">${brl(-custo)}</b></div>`:''):(custo<0&&Number(dm.resultado)>0?`<div>Ao desmontar, você receberia: <b class="pos">${brl(-custo)}</b> <span class="mut">(ganho de ${brl(dm.resultado)})</span></div>`:'');
- const desm=pagar+(dm.disponivel?`<div>Custo líquido de saída: <b>${brl(dm.custo_liquido_saida)}</b> · Resultado pelo desmonte: ${val(dm.resultado)}${dm.captura_credito_pct!=null?` · captura do crédito inicial: ${dm.captura_credito_pct}%`:''}${dm.intervalos_diferentes?' <span class="mut">(ofertas de intervalos diferentes)</span>':''}</div>`
-  :`<div class="aviso">${esc(dm.mensagem)}: ${esc(dm.pendencias.join('; '))}</div>`);
- const real=re.lotes?`<div>Realizado (encerrado, após taxas): ${val(re.resultado)}${re.sem_resultado?' <span class="mut">('+re.sem_resultado+' sem resultado apurável)</span>':''}${re.parcial?' · saldo aberto estimado: '+val(e.resultado_marcado):''}</div>`:'';
- return `<div class="est"><b class="l" style="font-size:15px;display:block">${esc(e.nome)} · ${esc(e.ativo_objeto)} <span class="mut">venc. ${esc(e.vencimento)}</span>${e.tipo_estrategia&&TIPOS_EST[e.tipo_estrategia]?` <span class="mut">· ${esc(TIPOS_EST[e.tipo_estrategia][0])}</span>`:''}${e.situacao?` <span class="mut">· ${esc(e.situacao)}</span>`:''}</b>
-  <div class="aviso">Pernas executadas ${e.pernas_executadas}/${e.pernas} · ${+e.credito_total<0?'débito '+brl(-e.credito_total):'crédito '+brl(e.credito_total)} · ganho máx. ${brl(e.ganho_maximo)} · risco máx. ${brl(e.risco_maximo)} · equilíbrio ${e.equilibrio_inferior??'—'} / ${e.equilibrio_superior??'—'}</div>
-  <div>${esc(e.rotulo_base)}${e.estimado?' <span class="mut">(estimado)</span>':''}: <b>${val(e.resultado_marcado)}</b> <span class="mut">pelo último negócio / mercado, antes de taxas</span></div>
-  ${desm}${real}
-  <div>Informado pela corretora: ${val(inf.resultado)} <span class="mut">${inf.registrado_em?'registro atualizado em '+hora(inf.registrado_em):''}</span></div>
-  ${e.encerrada_integralmente?'<div class="aviso">Estrutura integralmente encerrada.</div>':''}
-  <div class="scroll"><table><tr><th>Perna</th><th>Vencimento</th><th>Strike</th><th>Ativo (vs strike)</th><th>Preço atual</th><th>Qtd aberta</th><th>Entrada</th><th>Resultado</th><th>Saída (ask/bid)</th></tr>${pern}</table></div></div>`;}
+function estrategia(e){const dm=e.desmonte,re=e.realizado,N=v=>Number(v||0);
+ const ent=N(e.fluxo_entrada),sai=dm.disponivel?-N(dm.custo_liquido_saida):null,saldo=dm.disponivel?N(dm.resultado):null;
+ const tile=(t,v,c,sub)=>`<div><span class="mut">${t}</span><b class="${c}">${v}</b>${sub?`<span class="mut">${sub}</span>`:''}</div>`;
+ const tiles=tile(ent>=0?'Recebi para montar':'Paguei para montar',brl(Math.abs(ent)),'')
+  +(dm.disponivel?tile(sai>0?'Receberia para desmontar':'Pagaria para desmontar',brl(Math.abs(sai)),'')
+   :tile('Para desmontar','—','','sem cotação de saída'))
+  +tile('Saldo',saldo==null?'—':brl(saldo),saldo==null?'':cls(saldo),saldo==null?'':saldo>=0?'positivo':'negativo');
+ const pern=e.pernas_detalhe.filter(p=>p.qtd_aberta>0).map(p=>{const fe=N(p.fluxo_entrada),fs=p.saida.ok?N(p.saida.fluxo):null;
+  return `<tr><td>${esc(p.lado)} ${esc(p.tipo)} ${esc(p.serie)}</td><td>${p.strike??'—'}</td><td>${p.qtd_aberta}</td><td>${val(fe)} <span class="mut">${brl(p.preco_entrada)}</span></td><td>${fs==null?'<span class="mut">sem oferta</span>':val(fs)+' <span class="mut">'+brl(p.saida.preco)+'</span>'}</td><td>${fs==null?'—':val(fe+fs)}</td></tr>`;}).join('');
+ const real=re.lotes?`<div class="mut">Já encerrado: ${val(re.resultado)}</div>`:'';
+ return `<div class="est"><b class="l" style="font-size:15px;display:block">${esc(e.nome)} <span class="mut">· venc. ${esc(e.vencimento)}${e.estimado?' · estimado':''}</span></b>
+  <div class="tri">${tiles}</div>${real}
+  ${pern?`<div class="scroll"><table><tr><th>Perna</th><th>Strike</th><th>Qtd</th><th>Montagem</th><th>Desmontagem</th><th>Saldo</th></tr>${pern}</table></div>`:'<div class="mut">Estrutura encerrada.</div>'}</div>`;}
 
 async function dash(){const [h,ab,ps,ex]=await Promise.all([api('historico'),api('abertas'),api('posicoes'),api('exposicao')]);
  const N=v=>Number(v||0),meses=h.meses,fech=meses.flatMap(m=>m.operacoes),mesAtual=new Date().toISOString().slice(0,7);
@@ -166,7 +167,7 @@ async function abertas(){const d=await api('abertas');
  let venc=null;
  for(const o of simples){if(o.vencimento!==venc){venc=o.vencimento;const g=simples.filter(x=>x.vencimento===venc);
   h+=`<tr><th colspan="12" class="l">📅 Vencimento ${esc(venc)} · ${g.length} operação(ões) · não realizado ${val(g.reduce((t,x)=>t+Number(x.resultado_nao_realizado||0),0))}</th></tr>`;}
-  h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}${o.ex_estrategia?' <span class="mut">(ex-estratégia '+esc(o.ex_estrategia)+')</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${brl(o.preco_ativo)}${pctv(o.var_ativo_strike_pct)}</td><td>${brl(o.preco_atual)}${pct(o.resultado_nao_realizado,o.premio_unitario,o.quantidade)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;}
+  h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}${o.ex_estrategia?' <details class="nota"><summary title="Observação">!</summary><span>Ex-estratégia '+esc(o.ex_estrategia)+'</span></details>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${brl(o.preco_ativo)}${pctv(o.var_ativo_strike_pct)}</td><td>${brl(o.preco_atual)}${pct(o.resultado_nao_realizado,o.premio_unitario,o.quantidade)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;}
  if(!simples.length)h+='<tr><td colspan="12" class="mut l">Nenhuma operação aberta.</td></tr>';
  h+='</table></div><h3>Estratégias <button class="go" id="montarEst" title="Montar estratégia com lançamentos existentes (travas, iron condor ou personalizada)" style="margin-left:8px">🧩 Montar estratégia</button></h3>';
  for(const e of d.estrategias)h+=estrategia(e);
