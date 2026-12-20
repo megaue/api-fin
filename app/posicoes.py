@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .encerramento import EncerramentoIn, encerrar
-from .opcoes import EstrategiaOpcaoIn, OperacaoOpcaoIn, criar_estrategia, criar_operacao
+from .opcoes import EstrategiaOpcaoIn, OperacaoOpcaoIn, criar_estrategia, criar_operacao, validar_estrategia
 from .painel import SQL_PRECOS, _q, autenticar_painel, preco_atual, subjacente
 
 router = APIRouter(prefix="/painel/api", tags=["painel-posicoes"], dependencies=[Depends(autenticar_painel)])
@@ -266,6 +266,12 @@ def lancar_opcao(req: OperacaoOpcaoIn, request: Request):
 def lancar_estrategia(req: EstrategiaOpcaoIn, request: Request):
     """Operação composta: cabeçalho + todas as pernas de uma vez (sem pernas pendentes)."""
     return criar_estrategia(req, request)
+
+
+@router.post("/lancamentos/estrategias/validar")
+def conferir_estrategia(req: EstrategiaOpcaoIn, request: Request):
+    """Montagem manual: confere as pernas sem gravar (erros, avisos e resumo)."""
+    return validar_estrategia(req, request)
 
 
 @router.post("/lancamentos/opcoes/{operacao_id}/encerramento")

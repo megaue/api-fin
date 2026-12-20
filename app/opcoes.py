@@ -9,12 +9,14 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .analises import autenticar
+from .estrategias import TIPOS_ESTRATEGIA, conferir
 
 router = APIRouter(prefix="/v1/opcoes", tags=["opcoes"], dependencies=[Depends(autenticar)])
 
 Lado = Literal["Compra", "Venda"]
 Tipo = Literal["PUT", "CALL"]
 Desfecho = Literal["Recompra", "Venda", "Vencimento", "Exercício"]
+TipoEstrategia = Literal[tuple(TIPOS_ESTRATEGIA)]
 _SERIE = r"^[A-Za-z0-9]+$"
 
 
@@ -150,6 +152,8 @@ class EstrategiaOpcaoIn(BaseModel):
     credito_alvo_unitario: Decimal | None = None
     pop: Decimal | None = Field(default=None, ge=0, le=1)
     observacoes: str | None = None
+    # montagem manual: com tipo, as pernas são conferidas (estrutura, strikes, séries, quantidades) antes de gravar
+    tipo_estrategia: TipoEstrategia | None = None
     pernas: list[PernaIn] = Field(min_length=1)
 
     _up = field_validator("ativo_objeto", mode="before")(_upper)
@@ -184,14 +188,21 @@ def _pernas_de(cur, ids: list[int]) -> dict[int, list[dict]]:
              responses={409: {"description": "Estratégia ou perna já cadastrada"},
                         422: {"description": "ativo_objeto inexistente ou dados inválidos"}})
 def criar_estrategia(req: EstrategiaOpcaoIn, request: Request):
-    """Cria a estratégia composta de uma vez: cabeçalho + uma linha em operacao_opcao por perna."""
-    marcas = ", ".join(["%s"] * len(_COLS_EST.split(",")))
+    """Cria a estratégia composta de uma vez: cabeçalho + uma linha em operacao_opcao por perna.
+    Com `tipo_estrategia`, só grava se a conferência (`/estrategias/validar`) não apontar erro."""
+    cols = _COLS_EST + (", tipo" if req.tipo_estrategia else "")
+    valores = [getattr(req, c.strip()) for c in _COLS_EST.split(",")] + (
+        [req.tipo_estrategia] if req.tipo_estrategia else [])
+    marcas = ", ".join(["%s"] * len(valores))
     try:
         with request.app.state.write_pool.connection() as conn:
             with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                if req.tipo_estrategia:
+                    c = conferir_no_banco(cur, req)
+                    if not c["valida"]:
+                        raise HTTPException(422, "Estratégia montada incorretamente: " + "; ".join(c["erros"]))
                 cur.execute(
-                    f"INSERT INTO cotacoes.estrategia_opcao ({_COLS_EST}) VALUES ({marcas}) RETURNING id",
-                    [getattr(req, c.strip()) for c in _COLS_EST.split(",")])
+                    f"INSERT INTO cotacoes.estrategia_opcao ({cols}) VALUES ({marcas}) RETURNING id", valores)
                 id_ = cur.fetchone()["id"]
                 for p in req.pernas:
                     cur.execute(
@@ -206,7 +217,29 @@ def criar_estrategia(req: EstrategiaOpcaoIn, request: Request):
         raise HTTPException(422, f"ativo_objeto '{req.ativo_objeto}' não cadastrado como ativo-objeto")
     except pgerr.CheckViolation as e:
         raise HTTPException(422, f"dados violam regra do banco: {e.diag.constraint_name}")
+    except pgerr.UndefinedColumn:
+        raise HTTPException(503, "banco sem a coluna estrategia_opcao.tipo: aplicar sql/013_estrategia_tipo.sql")
     return _detalhe(request, id_)
+
+
+def conferir_no_banco(cur, req: EstrategiaOpcaoIn) -> dict:
+    """Conferência das pernas + strike/vencimento do cadastro das séries (cotacoes.ativo), quando houver."""
+    cur.execute("SELECT codigo, vencimento, strike FROM cotacoes.ativo WHERE codigo = ANY(%s)",
+                ([p.serie for p in req.pernas],))
+    cadastro = {r["codigo"]: r for r in cur.fetchall()}
+    return conferir(req.tipo_estrategia or "personalizada", req.pernas, req.vencimento, req.ativo_objeto, cadastro)
+
+
+def validar_estrategia(req: EstrategiaOpcaoIn, request: Request) -> dict:
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return conferir_no_banco(cur, req)
+
+
+@router.post("/estrategias/validar")
+def validar(req: EstrategiaOpcaoIn, request: Request):
+    """Confere a estratégia sem gravar: erros (impedem gravar), avisos e resumo (crédito/débito, ganho e risco
+    máximos, equilíbrios). Sem `tipo_estrategia`, confere como personalizada."""
+    return validar_estrategia(req, request)
 
 
 def _detalhe(request: Request, id_: int) -> dict:

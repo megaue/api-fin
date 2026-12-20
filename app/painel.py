@@ -386,7 +386,8 @@ def analisar_estrategia(e: dict, pernas: list[dict], precos: dict, lotes: dict[i
     return ({k: e[k] for k in ("id", "nome", "ativo_objeto", "vencimento", "data_entrada", "pernas",
                                "pernas_executadas", "credito_total", "risco_maximo", "ganho_maximo",
                                "equilibrio_inferior", "equilibrio_superior", "pop", "resultado_aberto")}
-            | {"informado": {"resultado": e["resultado_aberto"], "registrado_em": e.get("atualizado_em")},
+            | {"tipo_estrategia": e.get("tipo_estrategia"),
+               "informado": {"resultado": e["resultado_aberto"], "registrado_em": e.get("atualizado_em")},
                "base_entrada": base, "estimado": base != "executada", "rotulo_base": rotulo,
                "resultado_marcado": total, "resultado_nao_realizado": total, "fluxo_entrada": fluxo_ent,
                "realizado": realizado, "desmonte": desmonte,

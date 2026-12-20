@@ -105,8 +105,8 @@ function estrategia(e){const dm=e.desmonte,re=e.realizado,inf=e.informado;
  const desm=pagar+(dm.disponivel?`<div>Custo líquido de saída: <b>${brl(dm.custo_liquido_saida)}</b> · Resultado pelo desmonte: ${val(dm.resultado)}${dm.captura_credito_pct!=null?` · captura do crédito inicial: ${dm.captura_credito_pct}%`:''}${dm.intervalos_diferentes?' <span class="mut">(ofertas de intervalos diferentes)</span>':''}</div>`
   :`<div class="aviso">${esc(dm.mensagem)}: ${esc(dm.pendencias.join('; '))}</div>`);
  const real=re.lotes?`<div>Realizado (encerrado, após taxas): ${val(re.resultado)}${re.sem_resultado?' <span class="mut">('+re.sem_resultado+' sem resultado apurável)</span>':''}${re.parcial?' · saldo aberto estimado: '+val(e.resultado_marcado):''}</div>`:'';
- return `<div class="est"><b class="l" style="font-size:15px;display:block">${esc(e.nome)} · ${esc(e.ativo_objeto)} <span class="mut">venc. ${esc(e.vencimento)}</span>${e.situacao?` <span class="mut">· ${esc(e.situacao)}</span>`:''}</b>
-  <div class="aviso">Pernas executadas ${e.pernas_executadas}/${e.pernas} · crédito ${brl(e.credito_total)} · risco máx. ${brl(e.risco_maximo)} · equilíbrio ${e.equilibrio_inferior??'—'} / ${e.equilibrio_superior??'—'}</div>
+ return `<div class="est"><b class="l" style="font-size:15px;display:block">${esc(e.nome)} · ${esc(e.ativo_objeto)} <span class="mut">venc. ${esc(e.vencimento)}</span>${e.tipo_estrategia&&TIPOS_EST[e.tipo_estrategia]?` <span class="mut">· ${esc(TIPOS_EST[e.tipo_estrategia][0])}</span>`:''}${e.situacao?` <span class="mut">· ${esc(e.situacao)}</span>`:''}</b>
+  <div class="aviso">Pernas executadas ${e.pernas_executadas}/${e.pernas} · ${+e.credito_total<0?'débito '+brl(-e.credito_total):'crédito '+brl(e.credito_total)} · ganho máx. ${brl(e.ganho_maximo)} · risco máx. ${brl(e.risco_maximo)} · equilíbrio ${e.equilibrio_inferior??'—'} / ${e.equilibrio_superior??'—'}</div>
   <div>${esc(e.rotulo_base)}${e.estimado?' <span class="mut">(estimado)</span>':''}: <b>${val(e.resultado_marcado)}</b> <span class="mut">pelo último negócio / mercado, antes de taxas</span></div>
   ${desm}${real}
   <div>Informado pela corretora: ${val(inf.resultado)} <span class="mut">${inf.registrado_em?'registro atualizado em '+hora(inf.registrado_em):''}</span></div>
@@ -168,10 +168,11 @@ async function abertas(){const d=await api('abertas');
   h+=`<tr><th colspan="12" class="l">📅 Vencimento ${esc(venc)} · ${g.length} operação(ões) · não realizado ${val(g.reduce((t,x)=>t+Number(x.resultado_nao_realizado||0),0))}</th></tr>`;}
   h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}${o.ex_estrategia?' <span class="mut">(ex-estratégia '+esc(o.ex_estrategia)+')</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${brl(o.preco_ativo)}${pctv(o.var_ativo_strike_pct)}</td><td>${brl(o.preco_atual)}${pct(o.resultado_nao_realizado,o.premio_unitario,o.quantidade)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;}
  if(!simples.length)h+='<tr><td colspan="12" class="mut l">Nenhuma operação aberta.</td></tr>';
- h+='</table></div><h3>Estratégias</h3>';
+ h+='</table></div><h3>Estratégias <button class="go" id="montarEst" title="Montar estratégia manualmente (travas, iron condor ou personalizada)" style="margin-left:8px">🧩 Montar estratégia</button></h3>';
  for(const e of d.estrategias)h+=estrategia(e);
  if(!d.estrategias.length)h+='<p class="mut">Nenhuma estratégia aberta.</p>';
  $('#abertas').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;
+ $('#montarEst').onclick=abrirModalEst;
  document.querySelectorAll('#abertas [data-ft]').forEach(b=>b.onclick=()=>{fTipo=b.dataset.ft;abertas();});
  document.querySelectorAll('#abertas [data-fl]').forEach(b=>b.onclick=()=>{fLado=b.dataset.fl;abertas();});
  $('#fAtivo').onchange=e=>{fAtivo=e.target.value;abertas();};}
@@ -390,6 +391,47 @@ function abrirModalOp(id){window._modal=null;window._modalRf=null;window._modalP
    try{await post('lancamentos/estrategias',{nome:g.nome,ativo_objeto:g.ativo_objeto.toUpperCase(),data_entrada:g.data_entrada,vencimento:g.vencimento,pernas},ch);fim();}catch(e){$('#mce').textContent=e.message;}};}
  if(novo)ligar('mo','lancamentos/opcoes',o=>{for(const k of['quantidade','premio_unitario','strike','taxas_totais'])if(k in o)o[k]=+o[k];return o;},fim);
  else ligar('mo','lancamentos/opcoes/'+id+'/encerramento',o=>{if(!['Recompra','Venda'].includes(o.desfecho))delete o.preco_encerramento_unitario;if(o.desfecho!=='Exercício'){delete o.strike;delete o.custo_fiscal_acoes;}for(const k of['quantidade','preco_encerramento_unitario','strike','custo_fiscal_acoes'])if(k in o)o[k]=+o[k];if(o.quantidade===+x.quantidade)delete o.quantidade;const t=+(o.taxas||0);delete o.taxas;if('quantidade' in o){o.taxas_encerramento=t;if(o.taxas_abertura!==undefined&&o.taxas_abertura!=='')o.taxas_abertura=+o.taxas_abertura;else delete o.taxas_abertura;}else{o.taxas_totais=t;delete o.taxas_abertura;}return o;},fim);}
+// Montagem manual de estratégia (aba Operações abertas). A conferência é feita no servidor (app/estrategias.py).
+const TIPOS_EST={trava_alta_credito:['Trava de alta (crédito)',[['Compra','PUT'],['Venda','PUT']],'Vende a PUT de strike maior e compra a PUT de strike menor. Recebe crédito; ganha se o ativo ficar acima da PUT vendida.'],
+ trava_alta_debito:['Trava de alta (débito)',[['Compra','CALL'],['Venda','CALL']],'Compra a CALL de strike menor e vende a CALL de strike maior. Paga débito; ganha se o ativo subir.'],
+ trava_baixa_credito:['Trava de baixa (crédito)',[['Venda','CALL'],['Compra','CALL']],'Vende a CALL de strike menor e compra a CALL de strike maior. Recebe crédito; ganha se o ativo ficar abaixo da CALL vendida.'],
+ trava_baixa_debito:['Trava de baixa (débito)',[['Venda','PUT'],['Compra','PUT']],'Compra a PUT de strike maior e vende a PUT de strike menor. Paga débito; ganha se o ativo cair.'],
+ iron_condor:['Iron condor',[['Compra','PUT'],['Venda','PUT'],['Venda','CALL'],['Compra','CALL']],'Trava de alta a crédito (PUTs) + trava de baixa a crédito (CALLs), mesma quantidade. Strikes: PUT comprada < PUT vendida < CALL vendida < CALL comprada.'],
+ personalizada:['Personalizada',null,'Pernas livres. Confere série × tipo, vencimento, cadastro e pernas repetidas; ganho e risco ficam indicativos.']};
+function abrirModalEst(){window._modal=null;window._modalRf=null;window._modalPv=null;const m0=$('#modal');if(m0)m0.remove();
+ let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">🧩 Montar estratégia</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
+ h+=`<form id="me" style="margin:8px 0 12px"><p>${sel('tipo_estrategia','Estratégia',Object.entries(TIPOS_EST).map(([k,v])=>[k,v[0]]))}</p><p class="mut" id="medesc"></p><p>${campo('ativo_objeto','Ativo-objeto','text','size="8" required')}${campo('nome','Nome','text','size="26" required')}${campo('data_entrada','Data','date',`value="${hoje()}" required`)}${campo('vencimento','Vencimento','date','required')}<span id="meqtd">${campo('qtd_todas','Qtd (todas as pernas)','number','step="any" min="0"')}</span></p>
+ <div class="scroll"><table><tr><th class="l">Perna</th><th class="l">Série</th><th>Strike</th><th>Qtd</th><th>Prêmio unit.</th><th></th></tr><tbody id="mepernas"></tbody></table></div>
+ <p><button type="button" class="go" id="meadd" title="Adicionar perna" hidden>➕ perna</button> <button type="button" class="go" id="meconf" title="Conferir sem gravar">🔎 Conferir</button> <button class="go" id="mesalvar" title="Conferir e gravar">💾 Salvar estratégia</button></p></form><div id="meres"></div>
+ <p class="aviso">Com o tipo escolhido, o servidor confere antes de gravar: lados e tipos (CALL/PUT) das pernas, ordem dos strikes, mesma quantidade, crédito ou débito conforme a versão, série × tipo e mês do vencimento (5ª letra da série) e strike/vencimento do cadastro da série. Avisos não impedem gravar; erros, sim. Depois cada perna é encerrada separadamente em Lançamentos.</p></div>`;
+ const d=document.createElement('div');d.id='modal';d.className='moverlay';d.innerHTML=h;document.body.appendChild(d);
+ d.onclick=ev=>{if(ev.target===d)fecharModal();};$('#mfechar').onclick=fecharModal;
+ const f=$('#me'),F=f.elements,tb=$('#mepernas'),inp=(n,x='')=>`<input name="${n}" ${x}>`;
+ const linha=(lado,tipo)=>`<tr class="mep"><td class="l">${lado?`<input type="hidden" name="lado" value="${lado}"><input type="hidden" name="tipo" value="${tipo}"><b class="${lado==='Venda'?'neg':'pos'}">${lado}</b> ${tipo}`:`<select name="lado"><option>Venda</option><option>Compra</option></select> <select name="tipo"><option>PUT</option><option>CALL</option></select>`}</td><td class="l">${inp('serie','size="10" required placeholder="ex.: PETRX300"')}</td><td>${inp('strike','type="number" step="any" min="0" required style="width:90px"')}</td><td>${inp('quantidade','type="number" step="any" min="0" required style="width:80px"')}</td><td>${inp('premio_unitario','type="number" step="any" min="0" required style="width:90px"')}</td><td>${lado?'':'<button type="button" class="go" title="Remover perna" aria-label="Remover perna" data-rm>🗑️</button>'}</td></tr>`;
+ let nomeAuto=true;
+ const autoNome=()=>{if(nomeAuto)F.nome.value=TIPOS_EST[F.tipo_estrategia.value][0]+(F.ativo_objeto.value?' '+F.ativo_objeto.value.toUpperCase():'');};
+ const montar=()=>{const [,mod,desc]=TIPOS_EST[F.tipo_estrategia.value];$('#medesc').textContent=desc;$('#meres').innerHTML='';
+  tb.innerHTML=mod?mod.map(([l,t])=>linha(l,t)).join(''):linha()+linha();$('#meadd').hidden=!!mod;$('#meqtd').hidden=!mod;
+  if(mod&&F.qtd_todas.value)tb.querySelectorAll('[name=quantidade]').forEach(i=>i.value=F.qtd_todas.value);autoNome();};
+ tb.onclick=ev=>{const b=ev.target.closest('[data-rm]');if(b&&tb.children.length>1)b.closest('tr').remove();};
+ F.tipo_estrategia.onchange=montar;F.ativo_objeto.oninput=autoNome;F.nome.oninput=()=>{nomeAuto=!F.nome.value;};
+ F.qtd_todas.oninput=()=>tb.querySelectorAll('[name=quantidade]').forEach(i=>i.value=F.qtd_todas.value);
+ $('#meadd').onclick=()=>tb.insertAdjacentHTML('beforeend',linha());
+ const corpo=()=>({tipo_estrategia:F.tipo_estrategia.value,nome:F.nome.value.trim(),ativo_objeto:F.ativo_objeto.value.trim().toUpperCase(),data_entrada:F.data_entrada.value,vencimento:F.vencimento.value,
+  pernas:[...tb.querySelectorAll('.mep')].map(r=>{const o={};r.querySelectorAll('input[name],select[name]').forEach(i=>o[i.name]=i.value);o.serie=o.serie.trim().toUpperCase();for(const k of['strike','quantidade','premio_unitario'])o[k]=+o[k];return o;})});
+ const mostrarConf=c=>{const r=c.resumo,deb=r&&r.fluxo==='débito';let x='';
+  if(c.erros.length)x+=`<div class="aviso" style="color:var(--neg);border-color:var(--neg);background:#2a1216">❌ Montagem com erro:<ul>${c.erros.map(e=>'<li>'+esc(e)+'</li>').join('')}</ul></div>`;
+  else x+=`<div class="aviso" style="color:var(--pos);border-color:var(--pos);background:#122a1b">✅ Estratégia montada corretamente: ${esc(TIPOS_EST[F.tipo_estrategia.value][0])}.</div>`;
+  if(c.avisos.length)x+=`<div class="aviso" style="margin-top:6px">⚠️ Avisos:<ul>${c.avisos.map(e=>'<li>'+esc(e)+'</li>').join('')}</ul></div>`;
+  if(r)x+=`<p><span class="card">${deb?'Débito (paga)':'Crédito (recebe)'}<b class="${deb?'neg':'pos'}">${brl(Math.abs(+r.credito_total))}</b><span class="mut">${brl(Math.abs(+r.credito_unitario))} por unidade</span></span><span class="card">Ganho máximo${r.indicativo?' (indicativo)':''}<b class="pos">${brl(r.ganho_maximo)}</b><span class="mut">objetivo 70%: ${brl(+r.ganho_maximo*0.7)}</span></span><span class="card">Risco máximo${r.indicativo?' (indicativo)':''}<b class="neg">${brl(r.risco_maximo)}</b></span><span class="card">Equilíbrio<b>${r.equilibrio_inferior??'—'} / ${r.equilibrio_superior??'—'}</b><span class="mut">inferior (PUT) / superior (CALL)</span></span></p>`;
+  $('#meres').innerHTML=x;};
+ const falha=e=>{$('#meres').innerHTML=`<div class="aviso" style="color:var(--neg);border-color:var(--neg);background:#2a1216">❌ ${esc(e.message)}</div>`;};
+ $('#meconf').onclick=async()=>{if(!f.reportValidity())return;const b=$('#meconf');b.disabled=true;try{mostrarConf(await post('lancamentos/estrategias/validar',corpo()));}catch(e){falha(e);}finally{b.disabled=false;}};
+ let chave=crypto.randomUUID();
+ f.onsubmit=async ev=>{ev.preventDefault();const b=$('#mesalvar');b.disabled=true;
+  try{const c=await post('lancamentos/estrategias/validar',corpo());mostrarConf(c);if(!c.valida)return;
+   await post('lancamentos/estrategias',corpo(),chave);chave=crypto.randomUUID();fecharModal();abertas();}catch(e){falha(e);}finally{b.disabled=false;}};
+ montar();}
 function abrirModalRf(id){window._modalRf=id;window._modal=null;window._modalPv=null;const m0=$('#modal');if(m0)m0.remove();
  const novo=id==='novo',tit=novo?null:window._tit[id];
  let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">${novo?'Novo título de renda fixa':'Lançamentos — '+esc(tit.nome)}</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
