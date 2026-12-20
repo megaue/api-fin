@@ -26,18 +26,46 @@ def sha256(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def ler_mt_zip(conteudo: bytes) -> dict:
-    """Lê o zip do MT. Retorna data_base, hashes, instrumentos (holdingDay 2) e contagens."""
+MAX_ZIP_INTERNO = 200 * 1024 * 1024
+
+
+def _abrir_zip(conteudo: bytes) -> zipfile.ZipFile:
     try:
-        z = zipfile.ZipFile(io.BytesIO(conteudo))
+        return zipfile.ZipFile(io.BytesIO(conteudo))
     except zipfile.BadZipFile as e:
         raise MargemError("arquivo MT não é um zip válido") from e
-    info = {i.filename: i for i in z.infolist()}
-    if MEMBRO_MT not in info:
-        raise MargemError(f"{MEMBRO_MT} ausente no zip")
-    if info[MEMBRO_MT].file_size > MAX_ZIP:
+
+
+def _localizar_mt(conteudo: bytes, nivel: int = 0) -> tuple[zipfile.ZipFile, zipfile.ZipInfo]:
+    """Acha o MaximumTheoreticalMargin.csv no zip, numa pasta dele ou num zip interno (download da
+    "Pesquisa por pregão" da B3 embrulha o MT{AAMMDD}.zip em outro zip). Só um nível de zip interno."""
+    z = _abrir_zip(conteudo)
+    itens = [i for i in z.infolist() if not i.is_dir()]
+    if not itens:
+        raise MargemError("zip vazio: a B3 não incluiu nenhum arquivo no download (confira a data do pregão "
+                          "e se o arquivo de Margem Teórica Máxima foi marcado)")
+    for i in itens:
+        if i.filename.replace("\\", "/").rsplit("/", 1)[-1] == MEMBRO_MT:
+            return z, i
+    internos = [i for i in itens if i.filename.lower().endswith(".zip")]
+    if nivel == 0:
+        for i in internos:
+            if i.file_size > MAX_ZIP_INTERNO:
+                raise MargemError("zip interno acima do tamanho máximo")
+            try:
+                return _localizar_mt(z.read(i), 1)
+            except MargemError:
+                continue
+    nomes = ", ".join(sorted(i.filename for i in itens)[:5])
+    raise MargemError(f"{MEMBRO_MT} ausente no zip (contém: {nomes})")
+
+
+def ler_mt_zip(conteudo: bytes) -> dict:
+    """Lê o zip do MT. Retorna data_base, hashes, instrumentos (holdingDay 2) e contagens."""
+    z, membro = _localizar_mt(conteudo)
+    if membro.file_size > MAX_ZIP:
         raise MargemError("MT acima do tamanho máximo")
-    bruto = z.read(MEMBRO_MT)
+    bruto = z.read(membro)
     if len(bruto) > MAX_ZIP:
         raise MargemError("MT acima do tamanho máximo")
     try:

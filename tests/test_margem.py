@@ -111,3 +111,32 @@ def test_parse_validacoes():
 def test_tolerancia():
     assert dentro_tolerancia(D("42462.47"), D("42462.55"), D("42462.55"))
     assert not dentro_tolerancia(D("42462.47"), D("42470.00"), D("42462.55"))
+
+
+def _zip(arquivos: dict) -> bytes:
+    import io, zipfile
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for nome, conteudo in arquivos.items():
+            z.writestr(nome, conteudo)
+    return b.getvalue()
+
+
+_CSV_MIN = "2026-12-11;maximumTheoreticalMargin;1\nINSTRUMENT;ID1;ORIG;BVMF;10.5;PETR4\nMTM;2;-1;-2;3;3;\n"
+
+
+def test_ler_mt_zip_raiz_pasta_e_zip_interno():
+    from app.margem_import import ler_mt_zip
+    for zz in (_zip({"MaximumTheoreticalMargin.csv": _CSV_MIN}),
+               _zip({"MT261211/MaximumTheoreticalMargin.csv": _CSV_MIN}),
+               _zip({"MT261211.zip": _zip({"MaximumTheoreticalMargin.csv": _CSV_MIN})})):
+        r = ler_mt_zip(zz)
+        assert r["data_base"].isoformat() == "2026-12-11" and "PETR4" in r["instrumentos"]
+
+
+def test_ler_mt_zip_vazio_e_sem_mt():
+    from app.margem_import import ler_mt_zip
+    with pytest.raises(MargemError, match="zip vazio"):
+        ler_mt_zip(_zip({}))
+    with pytest.raises(MargemError, match="ausente no zip"):
+        ler_mt_zip(_zip({"outro.csv": "x"}))
