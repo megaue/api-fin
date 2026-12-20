@@ -300,7 +300,9 @@ async def importar_mt_painel(request: Request):
         raise HTTPException(422, "arquivo vazio")
     if len(bruto) > MAX_UPLOAD:
         raise HTTPException(413, "arquivo grande demais")
-    return importar_mt_bytes(request.app.state.write_pool, bruto, substituir=True)
+    from starlette.concurrency import run_in_threadpool
+    # leitura do zip + gravação no banco rodam fora do event loop (não travam as outras telas)
+    return await run_in_threadpool(importar_mt_bytes, request.app.state.write_pool, bruto, True)
 
 
 @router.get("/margem/equivalencias/pendentes")

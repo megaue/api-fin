@@ -177,7 +177,8 @@ def importar_mt_bytes(write_pool, bruto: bytes, substituir: bool = False) -> dic
 @router.post("/importacoes/mt")
 async def importar_mt(request: Request, substituir: bool = False):
     """Corpo = bytes do MT{YYMMDD}.zip (application/octet-stream)."""
-    return importar_mt_bytes(request.app.state.write_pool, await _corpo(request), substituir)
+    from starlette.concurrency import run_in_threadpool
+    return await run_in_threadpool(importar_mt_bytes, request.app.state.write_pool, await _corpo(request), substituir)
 
 
 @router.post("/importacoes/limites")

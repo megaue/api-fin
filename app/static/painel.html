@@ -85,13 +85,14 @@ let abaAtiva='dash';
 $('#mtup').onclick=()=>$('#mtarq').click();
 $('#mtarq').onchange=async()=>{const f=$('#mtarq').files[0];$('#mtarq').value='';if(!f)return;
  const b=$('#mtup'),st=$('#mtst');b.disabled=true;b.textContent='⏳ Enviando…';st.className='mut';st.textContent=f.name;
- try{const r=await fetch('/painel/api/margem/importacoes/mt',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream'},body:f});
+ const ctl=new AbortController(),lim=setTimeout(()=>ctl.abort(),180000);
+ try{const r=await fetch('/painel/api/margem/importacoes/mt',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream'},body:f,signal:ctl.signal});
   if(r.status==401||r.status==503){sessionStorage.removeItem('ptk');tok='';mostrar();throw new Error('token inválido');}
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof j.detail==='string'?j.detail:'erro '+r.status);
   st.className='pos';st.textContent='MT de '+j.data_base.split('-').reverse().join('/')+' em uso ('+j.instrumentos.toLocaleString('pt-BR')+' instrumentos)';
   await aba(abaAtiva);
- }catch(e){st.className='neg';st.textContent='Falha no MT: '+e.message;}
- finally{b.disabled=false;b.textContent='📤 Arquivo MT';}};
+ }catch(e){st.className='neg';st.textContent='Falha no MT: '+(e.name==='AbortError'?'o servidor não respondeu em 3 minutos':e.message);}
+ finally{clearTimeout(lim);b.disabled=false;b.textContent='📤 Arquivo MT';}};
 $('#atualizar').onclick=async()=>{const b=$('#atualizar');b.disabled=true;b.textContent='⏳ Atualizando…';
  try{await aba(abaAtiva);}finally{b.disabled=false;b.textContent='🔄 Atualizar';b.title='Atualizado às '+new Date().toLocaleTimeString('pt-BR');}};
 function aba(a,empurrar=true){abaAtiva=a;if(empurrar){const u='/painel'+(ROTAS[a]?'/'+ROTAS[a]:'');if(location.pathname!==u)history.pushState(null,'',u);}document.title='Painel · '+(document.querySelector('nav button[data-a="'+a+'"]')?.title||'');document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.a==a);if(b.dataset.a==a)$('#atual').textContent=b.title;});
