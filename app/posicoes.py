@@ -622,6 +622,15 @@ def preco_medio_ajustado(custo: Decimal, quantidade: Decimal, resultado_opcoes: 
 
 
 @router.get("/posicoes")
+def resultado_ajustado(nao_realizado: Decimal | None, resultado_opcoes: Decimal, proventos: Decimal,
+                       custo: Decimal) -> tuple[Decimal | None, Decimal | None]:
+    """Resultado não realizado + resultado das opções + proventos líquidos, em R$ e % sobre o custo."""
+    if nao_realizado is None:
+        return None, None
+    v = nao_realizado + resultado_opcoes + proventos
+    return v, (v / custo * 100 if custo else None)
+
+
 def posicoes(request: Request):
     with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM cotacoes.acao_lancamento")
@@ -653,11 +662,14 @@ def posicoes(request: Request):
         e = exp["ativos"].get(a, {})
         ro = res_op.get(a, _ZERO)
         pma = preco_medio_ajustado(p["custo"], p["quantidade"], ro + prov_por.get(a, _ZERO))
+        raj, raj_pct = resultado_ajustado(nao_real, ro, prov_por.get(a, _ZERO), p["custo"])
         acoes.append({"ativo": a, "quantidade": p["quantidade"], "preco_medio": _q(p["preco_medio"]),
                       "custo": _q(p["custo"]), "resultado_opcoes": _q(ro),
                       "preco_medio_ajustado": _q(pma) if pma is not None else None, "preco_atual": px, "valor_atual": valor,
                       "resultado_nao_realizado": nao_real,
                       "resultado_pct": _q(nao_real / p["custo"] * 100) if nao_real is not None and p["custo"] else None,
+                      "resultado_ajustado": _q(raj) if raj is not None else None,
+                      "resultado_ajustado_pct": _q(raj_pct) if raj_pct is not None else None,
                       "resultado_realizado": _q(p["realizado"]), "proventos_liquidos": _q(prov_por.get(a, _ZERO)),
                       "comprometidas": e.get("comprometidas", _ZERO), "livres": e.get("livres", p["quantidade"]),
                       "descobertas": e.get("descobertas", _ZERO)})
@@ -672,7 +684,7 @@ def posicoes(request: Request):
             "renda_fixa": rf, "total_rf": {"aportado": sum((r["aportado"] for r in rf), _ZERO),
                                            "saldo": sum((r["saldo"] for r in rf), _ZERO),
                                            "ganhos_brutos": sum((r["ganhos_brutos"] for r in rf), _ZERO)},
-            "aviso": "Preço atual = última cotação cadastrada; preço médio inclui taxas de compra. PM ajustado = (custo − resultado das opções encerradas sem exercício − proventos líquidos) ÷ quantidade; operações exercidas não entram; sem vínculo, o ativo é inferido pela raiz da série."}
+            "aviso": "Preço atual = última cotação cadastrada; preço médio inclui taxas de compra. PM ajustado = (custo − resultado das opções encerradas sem exercício − proventos líquidos) ÷ quantidade; Resultado ajustado = resultado + resultado das opções + proventos líquidos (% sobre o custo); operações exercidas não entram; sem vínculo, o ativo é inferido pela raiz da série."}
 
 
 SQL_EXPO_OPS = """

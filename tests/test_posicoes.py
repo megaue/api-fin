@@ -179,3 +179,11 @@ def test_acao_in_regime():
     with pytest.raises(ValidationError):
         AcaoIn(data="2026-01-02", ativo="PETR4", tipo="venda", quantidade=1, preco=1, regime="Day trade",
                exercicio_opcao=True)
+
+
+def test_resultado_ajustado():
+    from decimal import Decimal as D
+    from app.posicoes import resultado_ajustado
+    assert resultado_ajustado(D("-2628"), D("60"), D("119.05"), D("11658")) == (D("-2448.95"), D("-2448.95") / D("11658") * 100)
+    assert resultado_ajustado(None, D("10"), D("5"), D("100")) == (None, None)
+    assert resultado_ajustado(D("10"), D("0"), D("0"), D("0")) == (D("10"), None)
