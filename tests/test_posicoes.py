@@ -187,3 +187,9 @@ def test_resultado_ajustado():
     assert resultado_ajustado(D("-2628"), D("60"), D("119.05"), D("11658")) == (D("-2448.95"), D("-2448.95") / D("11658") * 100)
     assert resultado_ajustado(None, D("10"), D("5"), D("100")) == (None, None)
     assert resultado_ajustado(D("10"), D("0"), D("0"), D("0")) == (D("10"), None)
+
+
+def test_rota_posicoes_aponta_para_posicoes():
+    from app.posicoes import posicoes, router
+    rotas = [r for r in router.routes if r.path.endswith("/posicoes") and "GET" in r.methods]
+    assert [r.endpoint for r in rotas] == [posicoes]

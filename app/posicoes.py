@@ -621,7 +621,6 @@ def preco_medio_ajustado(custo: Decimal, quantidade: Decimal, resultado_opcoes: 
     return (custo - resultado_opcoes) / quantidade
 
 
-@router.get("/posicoes")
 def resultado_ajustado(nao_realizado: Decimal | None, resultado_opcoes: Decimal, proventos: Decimal,
                        custo: Decimal) -> tuple[Decimal | None, Decimal | None]:
     """Resultado não realizado + resultado das opções + proventos líquidos, em R$ e % sobre o custo."""
@@ -631,6 +630,7 @@ def resultado_ajustado(nao_realizado: Decimal | None, resultado_opcoes: Decimal,
     return v, (v / custo * 100 if custo else None)
 
 
+@router.get("/posicoes")
 def posicoes(request: Request):
     with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM cotacoes.acao_lancamento")
