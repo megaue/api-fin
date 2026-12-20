@@ -5,6 +5,7 @@ Valores de garantia/margem NÃO são calculados aqui (fase 3); o risco máximo d
 """
 import hashlib
 import json
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -265,27 +266,65 @@ def listar_opcoes(request: Request, limit: Annotated[int, Query(ge=1, le=500)] =
         return {"itens": cur.fetchall()}
 
 
+_RE_OPCAO = re.compile(r"^[A-Z]{4}[A-X]\d{1,4}[A-Z0-9]*$")
+_RE_ACAO = re.compile(r"^[A-Z]{4}\d{1,2}$")
+
+
+def problema_equivalencia(app: str, b3: str | None) -> str | None:
+    """Detecta o erro comum de ligar uma série de opção ao código da ação (ex.: BBDCA143 -> BBDC4)."""
+    b3 = (b3 or app).upper()
+    if _RE_OPCAO.match(app.upper()) and _RE_ACAO.match(b3):
+        return (f"{app} é uma opção: o código B3 deve ser o da própria opção (normalmente igual à série, "
+                f"ex.: {app}), não o da ação {b3}")
+    return None
+
+
+def _data_ref(cur) -> date:
+    """Data em que o cálculo da margem confere a validade: data-base do MT mais recente até hoje (senão, hoje)."""
+    from . import margem_dados as dados
+    hoje = date.today()
+    datas = [d for d in dados.datas_mt(cur) if d <= hoje]
+    return max(datas) if datas else hoje
+
+
+def _ativa(e: dict, d: date) -> bool:
+    return e["valido_de"] <= d and (e["valido_ate"] is None or e["valido_ate"] >= d)
+
+
 @router.get("/margem/equivalencias/pendentes")
 def equivalencias_pendentes(request: Request):
-    """Séries de opções abertas e ativos em garantia sem equivalência ativa (impedem a margem estimada).
+    """Séries de opções abertas e ativos em garantia que impedem (ou distorcem) a margem estimada.
 
-    Cada item traz ``sugestao_id_mt`` quando o mesmo código existe na importação MT mais recente.
+    A validade é conferida na mesma data usada pelo cálculo (data-base do MT). ``motivo`` explica o problema;
+    ``sugestao_id_mt`` vem quando o mesmo código existe na importação MT mais recente.
     """
     from . import margem_dados as dados
     from .margem_rotas import CONTA
-    hoje = date.today()
     with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ref = _data_ref(cur)
         equiv = dados.carregar_equivalencias(cur)
         opcoes, _ = dados.carregar_opcoes(cur)
-        garantias = dados.carregar_garantias(cur, CONTA, hoje)
-        ativas = {e["app"] for e in equiv if e["valido_de"] <= hoje and (e["valido_ate"] is None or e["valido_ate"] >= hoje)}
-        faltam = sorted({c for c in [*opcoes, *garantias] if c not in ativas})
+        garantias = dados.carregar_garantias(cur, CONTA, date.today())
+        itens = []
+        for c in sorted({*opcoes, *garantias}):
+            at = [e for e in equiv if e["app"] == c and _ativa(e, ref)]
+            if not at:
+                fut = [e for e in equiv if e["app"] == c and e["valido_de"] > ref]
+                motivo = (f"equivalência só vale a partir de {min(e['valido_de'] for e in fut)}, depois da data-base "
+                          f"do MT ({ref})" if fut else "sem equivalência")
+            elif len({e["b3"] for e in at}) > 1:
+                motivo = "equivalência ambígua: " + ", ".join(sorted({e["b3"] for e in at}))
+            else:
+                motivo = problema_equivalencia(c, at[0]["b3"])
+            if motivo:
+                itens.append({"app": c, "tipo": "opcao" if c in opcoes else "garantia", "motivo": motivo})
         mt: dict = {}
-        datas = dados.datas_mt(cur) if faltam else []
+        datas = dados.datas_mt(cur) if itens else []
         if datas:
             mt, _ = dados.carregar_mt(cur, max(datas))
-    return {"itens": [{"app": c, "tipo": "opcao" if c in opcoes else "garantia",
-                       "sugestao_id_mt": mt[c].id if c in mt else None} for c in faltam]}
+    for it in itens:
+        it["sugestao_id_mt"] = mt[it["app"]].id if it["app"] in mt else None
+    return {"data_referencia": ref.isoformat(), "itens": itens}
 
 
 class EquivalenciaIn(BaseModel):
@@ -297,20 +336,98 @@ class EquivalenciaIn(BaseModel):
     @field_validator("app", "b3", "id_mt")
     @classmethod
     def _limpa(cls, v):
-        return v.strip().upper() if v is not None else v
+        return (v.strip().upper() or None) if v is not None else v
+
+
+class EquivalenciaAlt(BaseModel):
+    b3: str | None = Field(default=None, max_length=40)
+    id_mt: str | None = Field(default=None, max_length=40)
+    valido_de: date | None = None
+    valido_ate: date | None = None
+
+    @field_validator("b3", "id_mt")
+    @classmethod
+    def _limpa(cls, v):
+        return (v.strip().upper() or None) if v is not None else v
+
+
+@router.get("/margem/equivalencias")
+def listar_equivalencias(request: Request, app: str | None = None):
+    q = "SELECT id, app, b3, isin, id_mt, valido_de, valido_ate, fonte FROM cotacoes.margem_equivalencia"
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        ref = _data_ref(cur)
+        cur.execute(q + (" WHERE app = %s" if app else "") + " ORDER BY app, valido_de DESC",
+                    (app.strip().upper(),) if app else ())
+        itens = cur.fetchall()
+    for e in itens:
+        e["ativa_no_calculo"] = _ativa(e, ref)
+        e["alerta"] = problema_equivalencia(e["app"], e["b3"])
+    return {"data_referencia": ref.isoformat(), "itens": itens}
 
 
 @router.post("/margem/equivalencias")
 def informar_equivalencia(req: EquivalenciaIn, request: Request):
-    """Cadastro manual de equivalência app → B3/MT (b3 vazio = mesmo código do app)."""
+    """Cadastro manual app → B3/MT (b3 vazio = mesmo código do app).
+
+    Validade padrão = data-base do MT mais recente (vale já no cálculo). Equivalências abertas anteriores do
+    mesmo código são encerradas na véspera, para não ficarem duas ativas (ambiguidade).
+    """
     from . import margem_dados as dados
-    linha = {"app": req.app, "b3": req.b3 or req.app, "isin": None, "id_mt": req.id_mt,
-             "valido_de": req.valido_de or date.today()}
+    erro = problema_equivalencia(req.app, req.b3)
+    if erro:
+        raise HTTPException(422, erro)
     with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        linha = {"app": req.app, "b3": req.b3 or req.app, "isin": None, "id_mt": req.id_mt,
+                 "valido_de": req.valido_de or _data_ref(cur)}
         n = dados.gravar_equivalencias(cur, [linha], "painel")
-    if n == 0:
-        raise HTTPException(409, "já existe equivalência com essa data de início para esse código")
-    return {"gravadas": n, **{k: str(v) for k, v in linha.items() if v is not None}}
+        if n == 0:
+            raise HTTPException(409, "já existe equivalência com essa data de início para esse código: edite-a")
+        cur.execute("UPDATE cotacoes.margem_equivalencia SET valido_ate = %s::date - 1 "
+                    "WHERE app = %s AND valido_de < %s AND (valido_ate IS NULL OR valido_ate >= %s)",
+                    (linha["valido_de"], req.app, linha["valido_de"], linha["valido_de"]))
+        encerradas = cur.rowcount
+    return {"gravadas": n, "encerradas": encerradas, **{k: str(v) for k, v in linha.items() if v is not None}}
+
+
+@router.put("/margem/equivalencias/{id_}")
+def alterar_equivalencia(id_: int, req: EquivalenciaAlt, request: Request):
+    """Corrige uma equivalência (ex.: código B3 errado). Campos ausentes ficam como estão."""
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM cotacoes.margem_equivalencia WHERE id = %s FOR UPDATE", (id_,))
+        atual = cur.fetchone()
+        if atual is None:
+            raise HTTPException(404, "equivalência não encontrada")
+        novo = {k: v for k, v in req.model_dump(exclude_unset=True).items()}
+        if "b3" in novo and novo["b3"] is None:
+            novo["b3"] = atual["app"]
+        if "id_mt" in novo and novo["id_mt"] is None:
+            raise HTTPException(422, "id_mt não pode ficar vazio")
+        if "valido_de" in novo and novo["valido_de"] is None:
+            raise HTTPException(422, "valido_de não pode ficar vazio")
+        fim = {**atual, **novo}
+        erro = problema_equivalencia(atual["app"], fim["b3"])
+        if erro:
+            raise HTTPException(422, erro)
+        if fim["valido_ate"] is not None and fim["valido_ate"] < fim["valido_de"]:
+            raise HTTPException(422, "valido_ate anterior a valido_de")
+        if not novo:
+            return atual
+        sets = ", ".join(f"{k} = %s" for k in novo)
+        try:
+            cur.execute(f"UPDATE cotacoes.margem_equivalencia SET {sets}, fonte = 'painel' WHERE id = %s RETURNING *",
+                        [*novo.values(), id_])
+        except pgerr.UniqueViolation:
+            raise HTTPException(409, "já existe equivalência com essa data de início para esse código")
+        return cur.fetchone()
+
+
+@router.delete("/margem/equivalencias/{id_}")
+def excluir_equivalencia(id_: int, request: Request):
+    with request.app.state.write_pool.connection() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM cotacoes.margem_equivalencia WHERE id = %s", (id_,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "equivalência não encontrada")
+    return {"excluida": True, "id": id_}
 
 
 class CancelarIn(BaseModel):

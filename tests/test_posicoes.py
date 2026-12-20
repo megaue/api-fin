@@ -140,3 +140,18 @@ def test_bloqueio_exclusao_opcao():
     assert "saída" in b(livre, True, False, False) and "saída" in b(livre, False, True, False)
     assert "estratégia" in b({**livre, "estrategia_id": 3}, False, False, False)
     assert "estratégia" in b(livre, False, False, True)
+
+
+def test_problema_equivalencia_opcao_ligada_a_acao():
+    from app.posicoes import problema_equivalencia as p
+    assert "BBDC4" in p("BBDCA143", "BBDC4")
+    assert p("BBDCA143", None) is None and p("BBDCA143", "BBDCA143") is None
+    assert p("PETR4", "PETR4") is None and p("LFTS11", "LFTSETF11") is None
+    assert p("bbsea374", "bbse3") is not None
+
+
+def test_rotas_de_equivalencia_exigem_token():
+    cli = TestClient(app)
+    for m, u in [("get", "/painel/api/margem/equivalencias"), ("put", "/painel/api/margem/equivalencias/1"),
+                 ("delete", "/painel/api/margem/equivalencias/1")]:
+        assert getattr(cli, m)(u).status_code == 401
