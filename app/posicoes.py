@@ -280,22 +280,34 @@ def problema_equivalencia(app: str, b3: str | None) -> str | None:
 
 
 def _data_ref(cur) -> date:
-    """Data em que o cálculo da margem confere a validade: data-base do MT mais recente até hoje (senão, hoje)."""
-    from . import margem_dados as dados
-    hoje = date.today()
-    datas = [d for d in dados.datas_mt(cur) if d <= hoje]
-    return max(datas) if datas else hoje
+    """Data em que o cálculo da margem confere a validade das equivalências: a data da posição (hoje).
+
+    O MT pode estar desatualizado; a equivalência não precisa valer na data-base dele.
+    """
+    return date.today()
 
 
 def _ativa(e: dict, d: date) -> bool:
     return e["valido_de"] <= d and (e["valido_ate"] is None or e["valido_ate"] >= d)
 
 
+@router.post("/margem/importacoes/mt")
+async def importar_mt_painel(request: Request):
+    """Upload do MT{AAMMDD}.zip pelo painel: substitui o MT atual pelo novo (pode ser de data antiga)."""
+    from .margem_rotas import MAX_UPLOAD, importar_mt_bytes
+    bruto = await request.body()
+    if not bruto:
+        raise HTTPException(422, "arquivo vazio")
+    if len(bruto) > MAX_UPLOAD:
+        raise HTTPException(413, "arquivo grande demais")
+    return importar_mt_bytes(request.app.state.write_pool, bruto, substituir=True)
+
+
 @router.get("/margem/equivalencias/pendentes")
 def equivalencias_pendentes(request: Request):
     """Séries de opções abertas e ativos em garantia que impedem (ou distorcem) a margem estimada.
 
-    A validade é conferida na mesma data usada pelo cálculo (data-base do MT). ``motivo`` explica o problema;
+    A validade é conferida na mesma data usada pelo cálculo (hoje). ``motivo`` explica o problema;
     ``sugestao_id_mt`` vem quando o mesmo código existe na importação MT mais recente.
     """
     from . import margem_dados as dados
@@ -310,8 +322,8 @@ def equivalencias_pendentes(request: Request):
             at = [e for e in equiv if e["app"] == c and _ativa(e, ref)]
             if not at:
                 fut = [e for e in equiv if e["app"] == c and e["valido_de"] > ref]
-                motivo = (f"equivalência só vale a partir de {min(e['valido_de'] for e in fut)}, depois da data-base "
-                          f"do MT ({ref})" if fut else "sem equivalência")
+                motivo = (f"equivalência só vale a partir de {min(e['valido_de'] for e in fut)}, depois de hoje ({ref})"
+                          if fut else "sem equivalência")
             elif len({e["b3"] for e in at}) > 1:
                 motivo = "equivalência ambígua: " + ", ".join(sorted({e["b3"] for e in at}))
             else:
@@ -369,7 +381,7 @@ def listar_equivalencias(request: Request, app: str | None = None):
 def informar_equivalencia(req: EquivalenciaIn, request: Request):
     """Cadastro manual app → B3/MT (b3 vazio = mesmo código do app).
 
-    Validade padrão = data-base do MT mais recente (vale já no cálculo). Equivalências abertas anteriores do
+    Validade padrão = hoje (vale já no cálculo). Equivalências abertas anteriores do
     mesmo código são encerradas na véspera, para não ficarem duas ativas (ambiguidade).
     """
     from . import margem_dados as dados

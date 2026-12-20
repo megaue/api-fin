@@ -44,7 +44,7 @@ th,td{padding:8px 9px}.mbox{padding:12px}
 <div id="login" hidden><h1>Painel de opções</h1><p>Informe o token de acesso.</p>
 <input id="tk" type="password" autocomplete="off" style="width:100%;box-sizing:border-box"><p><button class="go" title="Entrar" aria-label="Entrar" id="entrar">🔓</button></p><p id="erro"></p></div>
 <div id="app" hidden>
-<h1>Painel de opções <span style="float:right"><button class="go" title="Atualizar esta tela" aria-label="Atualizar" id="atualizar">🔄 Atualizar</button> <button class="go" title="Sair" aria-label="Sair" id="sair">🚪</button></span></h1>
+<h1>Painel de opções <span style="float:right"><span id="mtst" class="mut" style="font-size:12px;font-weight:400"></span> <input type="file" id="mtarq" accept=".zip,application/zip" hidden><button class="go" title="Enviar arquivo MT da B3 (MT{AAMMDD}.zip). Substitui o MT atual." aria-label="Enviar arquivo MT" id="mtup">📤 Arquivo MT</button> <button class="go" title="Atualizar esta tela" aria-label="Atualizar" id="atualizar">🔄 Atualizar</button> <button class="go" title="Sair" aria-label="Sair" id="sair">🚪</button></span></h1>
 <button id="burger" aria-label="Menu" aria-expanded="false"><i>☰</i><span id="atual">Dashboard</span></button>
 <nav id="menu"><button data-a="dash" class="on" title="Dashboard"><i>📊</i><span>Dashboard</span></button><button data-a="abertas" title="Operações abertas"><i>📂</i><span>Operações abertas</span></button><button data-a="ir" title="Imposto de renda"><i>🧾</i><span>Imposto de renda</span></button><button data-a="hist" title="Histórico"><i>🕘</i><span>Histórico</span></button><button data-a="pos" title="Posições"><i>💼</i><span>Posições</span></button><button data-a="expo" title="Exposição"><i>⚖️</i><span>Exposição</span></button><button data-a="lanc" title="Lançamentos"><i>✏️</i><span>Lançamentos</span></button></nav>
 <section id="dash"></section><section id="abertas" hidden></section><section id="ir" hidden></section><section id="hist" hidden></section><section id="pos" hidden></section><section id="expo" hidden></section><section id="lanc" hidden></section></div>
@@ -82,6 +82,16 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{aba(b.dataset.
 function fecharMenu(){$('#menu').classList.remove('open');$('#burger').setAttribute('aria-expanded','false');}
 $('#burger').onclick=()=>{const o=$('#menu').classList.toggle('open');$('#burger').setAttribute('aria-expanded',o);};
 let abaAtiva='dash';
+$('#mtup').onclick=()=>$('#mtarq').click();
+$('#mtarq').onchange=async()=>{const f=$('#mtarq').files[0];$('#mtarq').value='';if(!f)return;
+ const b=$('#mtup'),st=$('#mtst');b.disabled=true;b.textContent='⏳ Enviando…';st.className='mut';st.textContent=f.name;
+ try{const r=await fetch('/painel/api/margem/importacoes/mt',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream'},body:f});
+  if(r.status==401||r.status==503){sessionStorage.removeItem('ptk');tok='';mostrar();throw new Error('token inválido');}
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof j.detail==='string'?j.detail:'erro '+r.status);
+  st.className='pos';st.textContent='MT de '+j.data_base.split('-').reverse().join('/')+' em uso ('+j.instrumentos.toLocaleString('pt-BR')+' instrumentos)';
+  await aba(abaAtiva);
+ }catch(e){st.className='neg';st.textContent='Falha no MT: '+e.message;}
+ finally{b.disabled=false;b.textContent='📤 Arquivo MT';}};
 $('#atualizar').onclick=async()=>{const b=$('#atualizar');b.disabled=true;b.textContent='⏳ Atualizando…';
  try{await aba(abaAtiva);}finally{b.disabled=false;b.textContent='🔄 Atualizar';b.title='Atualizado às '+new Date().toLocaleTimeString('pt-BR');}};
 function aba(a,empurrar=true){abaAtiva=a;if(empurrar){const u='/painel'+(ROTAS[a]?'/'+ROTAS[a]:'');if(location.pathname!==u)history.pushState(null,'',u);}document.title='Painel · '+(document.querySelector('nav button[data-a="'+a+'"]')?.title||'');document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.a==a);if(b.dataset.a==a)$('#atual').textContent=b.title;});
@@ -313,7 +323,7 @@ async function lanc(){const [a,p,r,t,ps,op,pend]=await Promise.all([api('lancame
  for(const x of op.itens.filter(x=>!x.desfecho).sort((p,q)=>String(p.serie).localeCompare(String(q.serie))||String(p.data_abertura).localeCompare(String(q.data_abertura))))h+=`<tr><td>${esc(x.serie)}${botEq(x.serie)}</td><td>${esc(x.lado)} ${esc(x.tipo)}</td><td>${num(x.quantidade)}</td><td>${brl(x.premio_unitario)}</td><td>${esc(x.data_abertura)}</td><td>${x.desfecho?esc(x.desfecho)+' '+esc(x.data_desfecho)+(x.preco_encerramento_unitario!=null?' @ '+brl(x.preco_encerramento_unitario):''):'em aberto'}</td><td class="${x.resultado_tributavel>0?'pos':x.resultado_tributavel<0?'neg':'mut'}">${x.resultado_tributavel!=null?brl(x.resultado_tributavel):'—'}</td><td>${x.desfecho?'':`<button class="go" title="Registrar saída" aria-label="Registrar saída" data-op="${x.id}">🔚</button> `+excluivel('opcoes',x.id)}</td></tr>`;
  h+='</table></div>';
  if(pend.itens.length)h=`<p class="aviso">⚠️ Equivalência de margem com problema (a margem estimada fica indisponível ou errada): ${pend.itens.map(x=>`<button class="go" title="${esc(x.motivo||'')}" data-eq="${esc(x.app)}">${esc(x.app)} 🔗</button>`).join(' ')}</p>`+h;
- $('#lanc').innerHTML=h+'<p class="aviso">Lançamentos não são apagados: em caso de erro, cancele (fica registrado) e lance de novo. Se o ativo ainda não existir, ele é cadastrado automaticamente (sem cotação; a cotação precisa ser carregada para valorizar a posição).</p>';
+ $('#lanc').innerHTML=h;
  document.querySelectorAll('#lanc [data-pv]').forEach(b=>b.onclick=()=>abrirModalPv(b.dataset.pv));document.querySelectorAll('#lanc [data-at]').forEach(b=>b.onclick=()=>abrirModal(b.dataset.at));$('#novoat').onclick=()=>abrirModal('');
  document.querySelectorAll('#lanc [data-eq]').forEach(b=>b.onclick=()=>abrirModalEq(b.dataset.eq));
  document.querySelectorAll('#lanc [data-op]').forEach(b=>b.onclick=()=>abrirModalOp(+b.dataset.op));$('#novoop').onclick=()=>abrirModalOp(0);
@@ -329,7 +339,7 @@ function abrirModal(at){window._modal=at;window._modalRf=null;window._modalPv=nu
  if(at){h+='<div class="scroll"><table><tr><th>Data</th><th>Tipo</th><th>Qtd</th><th>Preço</th><th>Taxas</th><th></th></tr>';
   for(const x of ls)h+=`<tr class="${x.cancelado_em?'mut':''}"><td>${esc(x.data)}</td><td>${esc(x.tipo)}</td><td>${num(x.quantidade)}</td><td>${brl(x.preco)}</td><td>${brl(x.taxas)}</td><td>${cancelavel('acoes',x)}</td></tr>`;
   h+='</table></div>';}
- h+='<p class="aviso">Se o ativo ainda não existir, ele é cadastrado automaticamente (sem cotação).</p></div>';
+ h+='</div>';
  const d=document.createElement('div');d.id='modal';d.className='moverlay';d.innerHTML=h;document.body.appendChild(d);
  d.onclick=ev=>{if(ev.target===d)fecharModal();};$('#mfechar').onclick=fecharModal;
  ligar('fm','lancamentos/acoes',o=>{for(const k of['quantidade','preco','taxas'])if(k in o)o[k]=+o[k];if(!at)window._modal=o.ativo.toUpperCase();return o;});
@@ -339,7 +349,7 @@ async function abrirModalEq(app,edit){window._modal=null;window._modalRf=null;wi
  const p=window._pend[app]||{};let lst={itens:[],data_referencia:hoje()};try{lst=await api('margem/equivalencias?app='+encodeURIComponent(app));}catch(e){}
  const ed=edit?lst.itens.find(e=>e.id===edit):null,ref=lst.data_referencia;
  let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">Equivalência de margem — ${esc(app)}</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
- h+=`<p class="aviso">Liga o código usado aqui no app ao instrumento do arquivo de margem da B3 (MT). Para uma <b>opção</b>, o código B3 é o da <b>própria opção</b> (quase sempre igual à série, ex.: ${esc(app)}), nunca o da ação. Deixe vazio quando for igual. O cálculo usa a data-base do MT (${esc(ref)}): a equivalência precisa valer nessa data.</p>`;
+ h+=`<p class="aviso">Liga o código usado aqui no app ao instrumento do arquivo de margem da B3 (MT). Para uma <b>opção</b>, o código B3 é o da <b>própria opção</b> (quase sempre igual à série, ex.: ${esc(app)}), nunca o da ação. Deixe vazio quando for igual. O cálculo confere a validade na data de hoje (${esc(ref)}), mesmo que o MT importado seja mais antigo.</p>`;
  if(p.motivo)h+=`<p class="neg">Problema atual: ${esc(p.motivo)}</p>`;
  if(lst.itens.length){h+='<div class="scroll"><table><tr><th>Código B3</th><th>ID no MT</th><th>Válida de</th><th>até</th><th>No cálculo</th><th></th></tr>';
   for(const e of lst.itens)h+=`<tr${e.id===edit?' style="outline:1px solid var(--warn)"':''}><td>${esc(e.b3)}${e.alerta?` <span class="neg" title="${esc(e.alerta)}">⚠️ ação</span>`:''}</td><td>${esc(e.id_mt||'—')}</td><td>${esc(e.valido_de)}</td><td>${esc(e.valido_ate||'—')}</td><td>${e.ativa_no_calculo?'<span class="pos">ativa</span>':'<span class="mut">não</span>'}</td><td><button class="go" title="Editar" aria-label="Editar" data-eqed="${e.id}">✏️</button> <button class="go" title="Excluir" aria-label="Excluir" data-eqdel="${e.id}">🗑️</button></td></tr>`;

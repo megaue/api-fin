@@ -155,3 +155,7 @@ def test_rotas_de_equivalencia_exigem_token():
     for m, u in [("get", "/painel/api/margem/equivalencias"), ("put", "/painel/api/margem/equivalencias/1"),
                  ("delete", "/painel/api/margem/equivalencias/1")]:
         assert getattr(cli, m)(u).status_code == 401
+
+
+def test_upload_mt_painel_exige_token():
+    assert TestClient(app).post("/painel/api/margem/importacoes/mt", content=b"x").status_code == 401

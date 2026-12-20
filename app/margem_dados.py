@@ -88,6 +88,12 @@ def importar(cur, fonte: str, data_base: date, versao: str, sha_conteudo: str, s
     return cur.fetchone()["id"], False
 
 
+def remover_outras_mt(cur, manter_id: int) -> int:
+    """Substituição: apaga as demais importações MT (instrumentos saem em cascata). Retorna quantas saíram."""
+    cur.execute("DELETE FROM cotacoes.margem_importacao WHERE fonte = 'MT' AND id <> %s", (manter_id,))
+    return cur.rowcount
+
+
 def gravar_instrumentos(cur, imp_id: int, instrumentos: dict[str, Instrumento]) -> None:
     cur.executemany(
         "INSERT INTO cotacoes.margem_instrumento (importacao_id, codigo, id_mt, origem, preco, compra, venda, "

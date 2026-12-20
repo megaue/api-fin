@@ -29,7 +29,8 @@ def escolher_data(datas: list[date], data_posicao: date) -> tuple[date, Optional
     aviso = None
     if atraso > MAX_DEFASAGEM_PREGOES:
         aviso = {"codigo": "parametros_defasados", "data_base": d.isoformat(),
-                 "data_posicao": data_posicao.isoformat(), "defasagem_pregoes": atraso}
+                 "data_posicao": data_posicao.isoformat(), "defasagem_pregoes": atraso,
+                 "mensagem": f"MT desatualizado: data-base {d:%d/%m/%Y} ({atraso} pregões antes da posição)."}
     return d, aviso
 
 
@@ -72,6 +73,10 @@ def _alertas(res: dict, aviso: Optional[dict]) -> list[dict]:
         a.append({"codigo": "travas_fora_do_calculo",
                   "ativos": sorted({e["codigo"] for e in res["excluidas_estrategia"]}),
                   "mensagem": "Pernas de estratégias ficaram fora de R (sem compensação de travas)."})
+    if res.get("ausentes_mt"):
+        a.append({"codigo": "ausentes_no_mt", "ativos": sorted(e["codigo"] for e in res["ausentes_mt"]),
+                  "mensagem": "Fora do cálculo por não constarem no MT importado (arquivo desatualizado?): "
+                              + ", ".join(sorted(e["codigo"] for e in res["ausentes_mt"])) + "."})
     if not res["liquidez_modelada"]:
         a.append({"codigo": "liquidez_nao_modelada", "mensagem": "L = 0."})
     return a
@@ -80,14 +85,17 @@ def _alertas(res: dict, aviso: Optional[dict]) -> list[dict]:
 def calcular_conta(opcoes, garantias, estrategias, equivalencias, mt: dict, limites: dict,
                    data_posicao: date, data_mt: date, aviso: Optional[dict] = None) -> dict:
     """Cálculo completo de uma carteira (app) no envelope da API."""
-    pos = montar_posicoes(opcoes, garantias, estrategias, equivalencias, data_mt)
-    res = calcular(pos, mt, {k: v["limite"] if isinstance(v, dict) else v for k, v in limites.items()})
+    # equivalências valem na data da posição: um MT antigo não invalida as cadastradas depois da data-base dele
+    pos = montar_posicoes(opcoes, garantias, estrategias, equivalencias, data_posicao)
+    res = calcular(pos, mt, {k: v["limite"] if isinstance(v, dict) else v for k, v in limites.items()},
+                   ignorar_ausentes=True)
     return {
         "estado": "defasado" if aviso else "ok",
         "metodo": METODO, "versao_calculo": VERSAO_CALCULO, "moeda": "BRL",
         "data_posicao": data_posicao.isoformat(), "data_base_mt": data_mt.isoformat(),
         "cobertura": {"opcoes": len(res["opcoes"]), "garantias": len(res["garantias"]),
-                      "excluidas_estrategia": len(res["excluidas_estrategia"])},
+                      "excluidas_estrategia": len(res["excluidas_estrategia"]),
+                      "ausentes_mt": len(res["ausentes_mt"])},
         "hipoteses": ["horizonte holdingDay 2", "sem compensação de travas", "L = 0",
                       "limite residual = limite mensal publicado"],
         "alertas": _alertas(res, aviso),

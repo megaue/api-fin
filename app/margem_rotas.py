@@ -157,21 +157,27 @@ async def _corpo(request: Request) -> bytes:
     return b
 
 
-@router.post("/importacoes/mt")
-async def importar_mt(request: Request):
-    """Corpo = bytes do MT{YYMMDD}.zip (application/octet-stream)."""
-    bruto = await _corpo(request)
+def importar_mt_bytes(write_pool, bruto: bytes, substituir: bool = False) -> dict:
+    """Lê e grava o MT. ``substituir``: o novo arquivo passa a ser o único MT (os anteriores são apagados)."""
     try:
         arq = ler_mt_zip(bruto)
     except MargemError as e:
         raise _erro(e) from e
-    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+    with write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         imp_id, nova = dados.importar(cur, "MT", arq["data_base"], arq["versao_leiaute"], arq["sha256_conteudo"],
                                       arq["sha256_arquivo"], arq["n_instrumentos"], arq["n_registros"])
         if nova:
             dados.gravar_instrumentos(cur, imp_id, arq["instrumentos"])
+        removidas = dados.remover_outras_mt(cur, imp_id) if substituir else 0
     return {"importacao_id": imp_id, "nova": nova, "data_base": arq["data_base"].isoformat(),
-            "instrumentos": len(arq["instrumentos"]), "ambiguos_ignorados": arq["n_ambiguos"]}
+            "instrumentos": len(arq["instrumentos"]), "ambiguos_ignorados": arq["n_ambiguos"],
+            "substituidas": removidas}
+
+
+@router.post("/importacoes/mt")
+async def importar_mt(request: Request, substituir: bool = False):
+    """Corpo = bytes do MT{YYMMDD}.zip (application/octet-stream)."""
+    return importar_mt_bytes(request.app.state.write_pool, await _corpo(request), substituir)
 
 
 @router.post("/importacoes/limites")

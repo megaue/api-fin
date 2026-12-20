@@ -154,3 +154,18 @@ def test_simular_monkeypatch(monkeypatch):
     j = r.json()
     assert j["id"] == "uuid-1" and j["diferenca"]["R"] == "20.0000" and j["diferenca"]["S"] == "-20.0000"
     assert j["antes"]["R"] == "10.0000" and j["depois"]["R"] == "30.0000" and j["moeda"] == "BRL"
+
+
+def test_calcular_conta_mt_desatualizado_nao_bloqueia():
+    """MT antigo: equivalência cadastrada depois da data-base vale; série fora do MT sai do cálculo com alerta."""
+    eq = [{"app": x["b3"], "b3": x["b3"], "valido_de": date(2026, 12, 14), "valido_ate": None} for x in FX["linhas"]]
+    eq.append({"app": "NOVA1", "b3": "NOVAX99", "valido_de": date(2026, 12, 14), "valido_ate": None})
+    op = {x["b3"]: x["quantidade"] for x in FX["linhas"] if x["tipo"] == "opcao"}
+    op["NOVA1"] = -100
+    ga = {x["b3"]: x["quantidade"] for x in FX["linhas"] if x["tipo"] == "garantia"}
+    lim = {x["b3"]: x["isin_limite"][1] for x in FX["linhas"] if x["tipo"] == "garantia"}
+    r = calcular_conta(op, ga, {}, eq, _mt(), lim, date(2026, 12, 15), date(2026, 12, 11),
+                       {"codigo": "parametros_defasados"})
+    assert D(r["R"]) == D(FX["esperado"]["R"])
+    assert [e["codigo"] for e in r["ausentes_mt"]] == ["NOVAX99"]
+    assert "ausentes_no_mt" in {a["codigo"] for a in r["alertas"]}

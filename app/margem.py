@@ -120,10 +120,14 @@ def _q4(x: Decimal) -> str:
 
 
 def calcular(posicoes: Iterable[Posicao], mt: dict, limites: dict,
-             liquidez: Decimal = Decimal(0)) -> dict:
-    """Calcula R, G, L, S, aporte, excedente e uso_pct (decimais como string)."""
+             liquidez: Decimal = Decimal(0), ignorar_ausentes: bool = False) -> dict:
+    """Calcula R, G, L, S, aporte, excedente e uso_pct (decimais como string).
+
+    ``ignorar_ausentes``: série/ativo que não está no MT (ex.: MT desatualizado) fica fora do cálculo e é
+    listado em ``ausentes_mt``, em vez de interromper.
+    """
     R = G = Decimal(0)
-    opcoes, garantias, excluidas = [], [], []
+    opcoes, garantias, excluidas, ausentes = [], [], [], []
     for p in posicoes:
         _check(p.tipo in ("opcao", "garantia"), f"tipo inválido: {p.tipo}")
         _check(p.quantidade != 0, f"quantidade zero: {p.codigo}")
@@ -133,6 +137,9 @@ def calcular(posicoes: Iterable[Posicao], mt: dict, limites: dict,
                               "motivo": "sem_compensacao_de_travas"})
             continue
         ins = mt.get(p.codigo)
+        if ins is None and ignorar_ausentes:
+            ausentes.append({"codigo": p.codigo, "quantidade": p.quantidade, "tipo": p.tipo})
+            continue
         _check(ins is not None, f"série ausente no MT: {p.codigo}")
         if p.tipo == "opcao":
             campo = ins.compra if p.quantidade > 0 else ins.venda
@@ -164,6 +171,7 @@ def calcular(posicoes: Iterable[Posicao], mt: dict, limites: dict,
         "uso_pct": str((100 * M / G).quantize(_Q2, ROUND_HALF_UP)) if G > 0 else None,
         "opcoes": opcoes, "garantias": garantias,
         "excluidas_estrategia": excluidas,
+        "ausentes_mt": ausentes,
     }
 
 
