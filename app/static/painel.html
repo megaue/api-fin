@@ -128,22 +128,32 @@ async function dash(){const [h,ab,ps,ex]=await Promise.all([api('historico'),api
  <p class="${st[0]}"><b>${st[1]}</b>${ex.sem_vinculo.length?` · <span class="neg">${ex.sem_vinculo.length} operação(ões) sem ativo vinculado</span>`:''}${v.ativos_sem_cotacao.length?` · <span class="neg">sem cotação: ${v.ativos_sem_cotacao.map(esc).join(', ')}</span>`:''}</p>
  <p class="aviso">Resultado total = opções encerradas + proventos líquidos + renda fixa líquida (ganhos − IR/IOF) + ações vendidas + não realizado de ações e opções abertas. Retorno = resultado total ÷ (custo das ações + aportes em renda fixa): simples, não ponderado pelo tempo. Preços das ações: última cotação cadastrada. Taxa de acerto e contagem de encerradas não incluem operações sem resultado apurado (ex.: exercício de put vendida).</p>`;}
 
-let fTipo='',fLado='';
+let fTipo='',fLado='',fAtivo='';
 async function abertas(){const d=await api('abertas');
- const simples=d.simples.filter(o=>(!fTipo||String(o.tipo).toUpperCase().startsWith(fTipo))&&(!fLado||String(o.lado).toUpperCase()===fLado));
- const filtrado=!!(fTipo||fLado),soma=simples.reduce((t,o)=>t+Number(o.resultado_nao_realizado||0),0);
- let h=filtrado?`<div class="card">Resultado não realizado (filtro: ${simples.length} operações simples)<b>${val(soma)}</b></div><div class="card">Total geral<b>${val(d.total_nao_realizado)}</b></div>`:`<div class="card">Resultado não realizado<b>${val(d.total_nao_realizado)}</b></div>`;
- h+='<h3>Operações simples</h3><p>'+[['','📋 Todas'],['CALL','📈 Call'],['PUT','📉 Put']].map(([v,t])=>`<button class="go" title="${t.slice(3)}" data-ft="${v}" style="margin-right:6px;${fTipo===v?'':'background:var(--row);border-color:var(--bd);color:var(--mut)'}">${t}</button>`).join('')+' &nbsp;|&nbsp; '+[['','🔁 Compra e venda'],['COMPRA','🟢 Compra'],['VENDA','🔴 Venda']].map(([v,t])=>`<button class="go" title="${t.slice(3)}" data-fl="${v}" style="margin-right:6px;${fLado===v?'':'background:var(--row);border-color:var(--bd);color:var(--mut)'}">${t}</button>`).join('')+'</p><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Vencimento</th><th>Strike</th><th>Ativo (vs strike)</th><th>Preço atual</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Resultado</th></tr>';
  const nomeAtivo=o=>String(o.ativo_objeto||o.serie||'');
- simples.sort((a,b)=>nomeAtivo(a).localeCompare(nomeAtivo(b),'pt-BR')||String(a.vencimento).localeCompare(String(b.vencimento))||String(a.serie).localeCompare(String(b.serie)));
- for(const o of simples)h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}${o.ex_estrategia?' <span class="mut">(ex-estratégia '+esc(o.ex_estrategia)+')</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${brl(o.preco_ativo)}${pctv(o.var_ativo_strike_pct)}</td><td>${brl(o.preco_atual)}${pct(o.resultado_nao_realizado,o.premio_unitario,o.quantidade)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;
+ const ativos=[...new Set(d.simples.map(nomeAtivo))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+ if(fAtivo&&!ativos.includes(fAtivo))fAtivo='';
+ const simples=d.simples.filter(o=>(!fTipo||String(o.tipo).toUpperCase().startsWith(fTipo))&&(!fLado||String(o.lado).toUpperCase()===fLado)&&(!fAtivo||nomeAtivo(o)===fAtivo));
+ const filtrado=!!(fTipo||fLado||fAtivo),soma=simples.reduce((t,o)=>t+Number(o.resultado_nao_realizado||0),0);
+ let h=filtrado?`<div class="card">Resultado não realizado (filtro: ${simples.length} operações simples)<b>${val(soma)}</b></div><div class="card">Total geral<b>${val(d.total_nao_realizado)}</b></div>`:`<div class="card">Resultado não realizado<b>${val(d.total_nao_realizado)}</b></div>`;
+ const META=0.7,objSimples=o=>String(o.lado).toUpperCase()==='VENDA'?Number(o.quantidade||0)*Number(o.premio_unitario||0):0;
+ const objTotal=d.simples.filter(o=>!o.em_estrategia).reduce((t,o)=>t+objSimples(o),0)+d.estrategias.reduce((t,e)=>t+Math.max(0,Number(e.ganho_maximo||0)),0);
+ h+=`<div class="card" title="Prêmios das vendas simples + ganho máximo (crédito) das estratégias, antes de taxas. Compras não entram (ganho sem teto definido).">Total arrecadado se tudo der certo (70% do objetivo)<b>${val(objTotal*META)}</b><span class="mut">objetivo 100%: ${brl(objTotal)}</span></div>`;
+ if(filtrado){const objF=simples.filter(o=>!o.em_estrategia).reduce((t,o)=>t+objSimples(o),0);h+=`<div class="card">Arrecadado 70% (filtro, só simples)<b>${val(objF*META)}</b></div>`;}
+ h+='<h3>Operações simples</h3><p>'+[['','📋 Todas'],['CALL','📈 Call'],['PUT','📉 Put']].map(([v,t])=>`<button class="go" title="${t.slice(3)}" data-ft="${v}" style="margin-right:6px;${fTipo===v?'':'background:var(--row);border-color:var(--bd);color:var(--mut)'}">${t}</button>`).join('')+' &nbsp;|&nbsp; '+[['','🔁 Compra e venda'],['COMPRA','🟢 Compra'],['VENDA','🔴 Venda']].map(([v,t])=>`<button class="go" title="${t.slice(3)}" data-fl="${v}" style="margin-right:6px;${fLado===v?'':'background:var(--row);border-color:var(--bd);color:var(--mut)'}">${t}</button>`).join('')+' &nbsp;|&nbsp; Ativo: <select id="fAtivo"><option value="">Todos</option>'+ativos.map(a=>`<option value="${esc(a)}"${a===fAtivo?' selected':''}>${esc(a)}</option>`).join('')+'</select></p><div class="scroll"><table><tr><th>Série</th><th>Lado</th><th>Vencimento</th><th>Strike</th><th>Ativo (vs strike)</th><th>Preço atual</th><th>Regime</th><th>Abertura</th><th>Qtd</th><th>Prêmio</th><th>Resultado</th></tr>';
+ simples.sort((a,b)=>String(a.vencimento).localeCompare(String(b.vencimento))||nomeAtivo(a).localeCompare(nomeAtivo(b),'pt-BR')||String(a.serie).localeCompare(String(b.serie)));
+ let venc=null;
+ for(const o of simples){if(o.vencimento!==venc){venc=o.vencimento;const g=simples.filter(x=>x.vencimento===venc);
+  h+=`<tr><th colspan="12" class="l">📅 Vencimento ${esc(venc)} · ${g.length} operação(ões) · não realizado ${val(g.reduce((t,x)=>t+Number(x.resultado_nao_realizado||0),0))}</th></tr>`;}
+  h+=`<tr><td>${esc(o.serie)} ${esc(o.tipo)}${o.em_estrategia?' <span class="mut">(estratégia)</span>':''}${o.ex_estrategia?' <span class="mut">(ex-estratégia '+esc(o.ex_estrategia)+')</span>':''}</td><td>${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${brl(o.preco_ativo)}${pctv(o.var_ativo_strike_pct)}</td><td>${brl(o.preco_atual)}${pct(o.resultado_nao_realizado,o.premio_unitario,o.quantidade)}</td><td>${esc(o.regime)}</td><td>${esc(o.data_abertura)}</td><td>${o.quantidade}</td><td>${brl(o.premio_unitario)}</td><td>${val(o.resultado_nao_realizado)}</td></tr>`;}
  if(!simples.length)h+='<tr><td colspan="12" class="mut l">Nenhuma operação aberta.</td></tr>';
  h+='</table></div><h3>Estratégias</h3>';
  for(const e of d.estrategias)h+=estrategia(e);
  if(!d.estrategias.length)h+='<p class="mut">Nenhuma estratégia aberta.</p>';
  $('#abertas').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;
  document.querySelectorAll('#abertas [data-ft]').forEach(b=>b.onclick=()=>{fTipo=b.dataset.ft;abertas();});
- document.querySelectorAll('#abertas [data-fl]').forEach(b=>b.onclick=()=>{fLado=b.dataset.fl;abertas();});}
+ document.querySelectorAll('#abertas [data-fl]').forEach(b=>b.onclick=()=>{fLado=b.dataset.fl;abertas();});
+ $('#fAtivo').onchange=e=>{fAtivo=e.target.value;abertas();};}
 async function ir(mes){const d=await api('ir'+(mes?'?mes='+mes:''));const m=d.mes;
  let h=`<p>Mês: <input type="month" id="mes" value="${m}"> </p>
  <div class="card">Resultado do mês<b>${val(d.resultado_mes)}</b></div><div class="card">Imposto estimado<b>${brl(d.imposto_devido)}</b></div>
@@ -171,29 +181,52 @@ function graficoRent(d){
 function graficoMensal(d){
  const W=Math.max(640,d.length*80+170),H=300,pl=90,pr=90,pb=30,pt=24,iw=W-pl-pr,ih=H-pt-pb;
  const esc_=(vs)=>{const lo=Math.min(0,...vs),hi=Math.max(0,...vs);return hi===lo?[-1,1]:[lo,hi];};
- const [lo,hi]=esc_(d.map(x=>+x.resultado_mes)),[alo,ahi]=esc_(d.map(x=>+x.acumulado));
+ const pj=x=>+(x.proj||0),real=x=>!x.futuro;
+ const [lo,hi]=esc_(d.flatMap(x=>[+x.resultado_mes,+x.resultado_mes+pj(x)])),[alo,ahi]=esc_(d.flatMap(x=>[real(x)?+x.acumulado:0,x.acum_proj==null?0:+x.acum_proj].filter((v,k)=>k===1?x.acum_proj!=null:real(x))));
  const y=v=>pt+ih*(hi-v)/(hi-lo),ya=v=>pt+ih*(ahi-v)/(ahi-alo),T='font-size="10" fill="var(--mut)"';
  let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px" role="img" aria-label="Resultado mensal">`;
  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,va=alo+(ahi-alo)*i/4;
   s+=`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--bd)" stroke-dasharray="${Math.abs(v)<1e-9?'0':'3 4'}"/>
   <text x="${pl-6}" y="${y(v)+3}" text-anchor="end" ${T}>${brl(v)}</text><text x="${W-pr+6}" y="${ya(va)+3}" ${T} fill="var(--acc)">${brl(va)}</text>`;}
  s+=`<text x="${pl-6}" y="12" text-anchor="end" ${T}>Resultado do mês</text><text x="${W-pr+6}" y="12" ${T} fill="var(--acc)">Acumulado</text>`;
- const bw=Math.min(44,iw/d.length*0.55);let pts=[],lab='';
- d.forEach((x,i)=>{const cx=pl+(i+.5)*iw/d.length,v=+x.resultado_mes,t=Math.min(y(v),y(0)),hh=Math.max(Math.abs(y(v)-y(0)),1);
-  s+=`<rect x="${cx-bw/2}" y="${t}" width="${bw}" height="${hh}" rx="2" fill="var(--${v>=0?'pos':'neg'})"><title>${x.mes}: ${brl(v)} (acum. ${brl(x.acumulado)})</title></rect>
-  <text x="${cx}" y="${v>=0?t-4:t+hh+11}" text-anchor="middle" font-size="10" fill="var(--${v>=0?'pos':'neg'})">${brl(v)}</text>
-  <text x="${cx}" y="${H-10}" text-anchor="middle" font-size="10" fill="var(--mut)">${x.mes.slice(5)}/${x.mes.slice(2,4)}</text>`;
-  pts.push(cx+','+ya(+x.acumulado));lab+=`<circle cx="${cx}" cy="${ya(+x.acumulado)}" r="3" fill="var(--acc)"/>`;});
- s+=`<polyline points="${pts.join(' ')}" fill="none" stroke="var(--acc)" stroke-width="2"/>${lab}</svg>`;
+ const bw=Math.min(44,iw/d.length*0.55);let pts=[],lab='',ppts=[],plab='';
+ d.forEach((x,i)=>{const cx=pl+(i+.5)*iw/d.length,v=+x.resultado_mes,p=pj(x),t=Math.min(y(v),y(0)),hh=Math.max(Math.abs(y(v)-y(0)),1);
+  if(real(x)){s+=`<rect x="${cx-bw/2}" y="${t}" width="${bw}" height="${hh}" rx="2" fill="var(--${v>=0?'pos':'neg'})"><title>${x.mes}: ${brl(v)} (acum. ${brl(x.acumulado)})</title></rect>`;
+   if(!p)s+=`<text x="${cx}" y="${v>=0?t-4:t+hh+11}" text-anchor="middle" font-size="10" fill="var(--${v>=0?'pos':'neg'})">${brl(v)}</text>`;}
+  if(p){const b=real(x)?v:0,pt_=Math.min(y(b+p),y(b)),ph=Math.max(Math.abs(y(b+p)-y(b)),1);
+   s+=`<rect x="${cx-bw/2}" y="${pt_}" width="${bw}" height="${ph}" rx="2" fill="var(--warn)" fill-opacity=".35" stroke="var(--warn)" stroke-dasharray="4 3"><title>${x.mes}: projeção ${brl(p)} (70% do objetivo das opções que vencem no mês)${real(x)?' + realizado '+brl(v):''}</title></rect>
+   <text x="${cx}" y="${pt_-4}" text-anchor="middle" font-size="10" fill="var(--warn)">${real(x)?brl(v)+' + ':''}${brl(p)}</text>`;}
+  s+=`<text x="${cx}" y="${H-10}" text-anchor="middle" font-size="10" fill="var(--${real(x)?'mut':'warn'})">${x.mes.slice(5)}/${x.mes.slice(2,4)}</text>`;
+  if(real(x)){pts.push(cx+','+ya(+x.acumulado));lab+=`<circle cx="${cx}" cy="${ya(+x.acumulado)}" r="3" fill="var(--acc)"/>`;}
+  if(x.acum_proj!=null){if(x.ponte!=null)ppts.push(cx+','+ya(+x.ponte));ppts.push(cx+','+ya(+x.acum_proj));plab+=`<circle cx="${cx}" cy="${ya(+x.acum_proj)}" r="3" fill="var(--warn)"><title>Acumulado projetado: ${brl(x.acum_proj)}</title></circle>`;}});
+ s+=`<polyline points="${pts.join(' ')}" fill="none" stroke="var(--acc)" stroke-width="2"/>${lab}`;
+ if(ppts.length>1)s+=`<polyline points="${ppts.join(' ')}" fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="6 4"/>`;
+ s+=plab+'</svg>';
  return '<div class="gr">'+s+'</div>';}
-async function hist(){const r=await api('historico'),d=r.meses,es=r.estrategias||[];
+// Projeção: 70% do objetivo (prêmio das vendas simples + ganho máximo das estratégias) no mês do vencimento.
+function projetar(d,ab){const META=0.7,mesHoje=hoje().slice(0,7),pm={};let semVenc=0;
+ const add=(venc,v)=>{if(!(v>0))return;if(!venc){semVenc++;return;}let m=String(venc).slice(0,7);if(m<mesHoje)m=mesHoje;pm[m]=(pm[m]||0)+v*META;};
+ if(ab){for(const o of ab.simples)if(!o.em_estrategia&&String(o.lado).toUpperCase()==='VENDA')add(o.vencimento,Number(o.quantidade||0)*Number(o.premio_unitario||0));
+  for(const e of ab.estrategias)add(e.vencimento,Number(e.ganho_maximo||0));}
+ const serie=d.map(x=>({...x}));const meses=Object.keys(pm).sort();
+ if(!meses.length)return {serie,total:0,semVenc};
+ const ult=serie.length?serie[serie.length-1].mes:null;
+ let m=ult&&ult<mesHoje?ult:(ult||mesHoje);const fim=meses[meses.length-1];
+ const prox=m_=>{let [a,b]=m_.split('-').map(Number);b++;if(b>12){b=1;a++;}return a+'-'+String(b).padStart(2,'0');};
+ while(m<fim){m=prox(m);if(!serie.some(x=>x.mes===m))serie.push({mes:m,resultado_mes:0,acumulado:null,futuro:true,operacoes:[]});}
+ for(const k of meses){let x=serie.find(x=>x.mes===k);if(!x){x={mes:k,resultado_mes:0,acumulado:null,futuro:true,operacoes:[]};serie.push(x);}x.proj=pm[k];}
+ serie.sort((a,b)=>a.mes.localeCompare(b.mes));
+ const iu=serie.reduce((k,x,i)=>x.futuro?k:i,-1),base=iu>=0?+serie[iu].acumulado:0;let soma=0;
+ serie.forEach((x,i)=>{if(i<iu)return;soma+=+(x.proj||0);x.acum_proj=base+soma;if(i===iu&&x.proj)x.ponte=base;});
+ return {serie,total:soma,semVenc};}
+async function hist(){const [r,ab]=await Promise.all([api('historico'),api('abertas').catch(()=>null)]),d=r.meses,es=r.estrategias||[],pr=projetar(d,ab);
  let he='';
  if(es.length){he='<h3>Estratégias e resultados</h3><div class="scroll"><table><tr><th>Estratégia</th><th>Ativo</th><th>Situação</th><th>Pernas (abertas/encerradas)</th><th>Último desfecho</th><th>Resultado realizado</th></tr>';
   for(const e of es)he+=`<tr><td>${esc(e.nome)}</td><td>${esc(e.ativo_objeto)}</td><td>${esc(e.situacao)}</td><td>${e.pernas_abertas}/${e.pernas_encerradas}${+e.pernas_revisar?` <span class="neg">(${e.pernas_revisar} a revisar)</span>`:''}</td><td>${esc(e.data_ultimo_desfecho)||'—'}</td><td>${val(e.resultado_realizado)}${e.parcial?' <span class="mut">parcial</span>':''}</td></tr>`;
   he+='</table></div>';}
- if(!d.length){$('#hist').innerHTML=he+'<p class="mut">Sem operações encerradas.</p>';return;}
- const s=graficoMensal(d);
- let h=he+`<p class="aviso">Barras: resultado do mês (eixo esquerdo). Linha azul: acumulado (eixo direito, escala própria).</p>${s}<div class="scroll"><table><tr><th>Mês</th><th>Operações</th><th>Swing</th><th>Day trade</th><th>Resultado</th><th>Acumulado</th><th>IR estimado</th></tr>`;
+ const s=pr.serie.length?graficoMensal(pr.serie):'';
+ if(!d.length&&!s){$('#hist').innerHTML=he+'<p class="mut">Sem operações encerradas.</p>';return;}
+ let h=he+`<p class="aviso">Barras: resultado do mês (eixo esquerdo). Linha azul: acumulado (eixo direito, escala própria).${pr.total?` Em amarelo tracejado: projeção das operações abertas, 70% do objetivo (prêmio das vendas simples + ganho máximo das estratégias, antes de taxas) no mês do vencimento; vencidas ainda abertas entram no mês atual. Total projetado: ${brl(pr.total)}.`:''}${pr.semVenc?` ${pr.semVenc} operação(ões) aberta(s) sem vencimento cadastrado ficaram fora da projeção.`:''}</p>${s}<div class="scroll"><table><tr><th>Mês</th><th>Operações</th><th>Swing</th><th>Day trade</th><th>Resultado</th><th>Acumulado</th><th>IR estimado</th></tr>`;
  for(const x of[...d].reverse())h+=`<tr><td>${x.mes}</td><td>${x.operacoes.length}</td><td>${val(x.swing)}</td><td>${val(x.day)}</td><td>${val(x.resultado_mes)}</td><td>${val(x.acumulado)}</td><td>${brl(x.imposto_devido)}</td></tr>`;
  h+='</table></div><h3>Operações encerradas por mês</h3>';
  for(const x of[...d].reverse()){h+=`<h4 style="margin:14px 0 4px">${x.mes} <span class="mut">· ${val(x.resultado_mes)}</span></h4><div class="scroll"><table><tr><th>Série</th><th>Vencimento</th><th>Strike</th><th>Regime</th><th>Desfecho</th><th>Data</th><th>Qtd</th><th>Resultado</th></tr>`;
