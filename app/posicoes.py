@@ -474,7 +474,7 @@ def cancelar(tipo: Literal["acoes", "proventos", "rf"], id_: int, req: CancelarI
 
 
 
-def bloqueio_exclusao_opcao(op: dict, tem_partes: bool, tem_encerramento: bool, em_perna: bool) -> str | None:
+def bloqueio_exclusao_opcao(op: dict, tem_partes: bool, tem_encerramento: bool, em_perna: bool = False) -> str | None:
     """Uma operação de opção só pode ser apagada se for um lote original, em aberto e sem vínculos."""
     if op.get("lote_origem_id") is not None:
         return "lote resultante de encerramento parcial: apague a operação original"
@@ -504,14 +504,19 @@ def excluir(tipo: Literal["acoes", "proventos", "rf", "opcoes"], id_: int, reque
         if tipo == "opcoes":
             cur.execute("SELECT EXISTS (SELECT 1 FROM cotacoes.operacao_opcao WHERE lote_origem_id = %s) AS partes, "
                         "EXISTS (SELECT 1 FROM cotacoes.operacao_opcao_encerramento "
-                        "        WHERE operacao_origem_id = %s OR operacao_encerrada_id = %s) AS enc, "
-                        "EXISTS (SELECT 1 FROM cotacoes.estrategia_opcao_perna WHERE operacao_opcao_id = %s) AS perna",
-                        (id_, id_, id_, id_))
+                        "        WHERE operacao_origem_id = %s OR operacao_encerrada_id = %s) AS enc",
+                        (id_, id_, id_))  # pernas de estratégia: estrategia_id na própria linha (sql/010)
             v = cur.fetchone()
-            motivo = bloqueio_exclusao_opcao(atual, v["partes"], v["enc"], v["perna"])
+            motivo = bloqueio_exclusao_opcao(atual, v["partes"], v["enc"])
             if motivo:
                 raise HTTPException(409, "não é possível excluir: " + motivo)
-        cur.execute(f"DELETE FROM cotacoes.{t} WHERE id = %s", (id_,))
+        try:
+            cur.execute(f"DELETE FROM cotacoes.{t} WHERE id = %s", (id_,))
+        except pgerr.InsufficientPrivilege:
+            raise HTTPException(403, f"o usuário do banco não tem permissão de DELETE em cotacoes.{t}")
+        except pgerr.ForeignKeyViolation as e:
+            raise HTTPException(409, "não é possível excluir: outro registro depende deste lançamento"
+                                     + (f" ({e.diag.table_name})" if e.diag.table_name else ""))
         return {"excluido": True, "tipo": tipo, "id": id_}
 
 
