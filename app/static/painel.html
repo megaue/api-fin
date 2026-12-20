@@ -325,7 +325,7 @@ async function lanc(){const [a,p,r,t,ps,op,pend]=await Promise.all([api('lancame
  window._rf=porT;window._tit=Object.fromEntries(t.itens.map(x=>[x.id,x]));
  for(const x of [...t.itens].sort((p,q)=>String(p.nome).localeCompare(String(q.nome)))){const ls=porT[x.id]||[],at=ls.filter(l=>!l.cancelado_em).length;
   h+=`<tr class="${x.ativo?'':'mut'}"><td>${esc(x.nome)}${x.ativo?'':' (inativo)'}</td><td>${esc(x.vencimento||'—')}</td><td>${saldos[x.nome]!=null?brl(saldos[x.nome]):'—'}</td><td>${at}${ls.length>at?` <span class="mut">(+${ls.length-at} cancelados)</span>`:''}</td><td><button class="go" title="Lançamentos" aria-label="Lançamentos" data-rf="${x.id}">📒</button></td></tr>`;}
- h+='</table></div><h3>Opções</h3><p><button class="go" title="Nova operação de opção (entrada)" aria-label="Nova operação de opção" id="novoop">➕</button></p><div class="scroll"><table><tr><th>Série</th><th>Operação</th><th>Qtd</th><th>Prêmio</th><th>Abertura</th><th>Saída</th><th>Resultado</th><th></th></tr>';
+ h+='</table></div><h3>Opções</h3><p><button class="go" title="Nova operação de opção (entrada)" aria-label="Nova operação de opção" id="novoop">➕</button> <button class="go" id="montarEstL" title="Montar estratégia manualmente (travas, iron condor ou personalizada)">🧩 Montar estratégia</button></p><div class="scroll"><table><tr><th>Série</th><th>Operação</th><th>Qtd</th><th>Prêmio</th><th>Abertura</th><th>Saída</th><th>Resultado</th><th></th></tr>';
  window._op=Object.fromEntries(op.itens.map(x=>[x.id,x]));window._pend=Object.fromEntries(pend.itens.map(x=>[x.app,x]));
  for(const x of op.itens.filter(x=>!x.desfecho).sort((p,q)=>String(p.serie).localeCompare(String(q.serie))||String(p.data_abertura).localeCompare(String(q.data_abertura))))h+=`<tr><td>${esc(x.serie)}${botEq(x.serie)}</td><td>${esc(x.lado)} ${esc(x.tipo)}</td><td>${num(x.quantidade)}</td><td>${brl(x.premio_unitario)}</td><td>${esc(x.data_abertura)}</td><td>${x.desfecho?esc(x.desfecho)+' '+esc(x.data_desfecho)+(x.preco_encerramento_unitario!=null?' @ '+brl(x.preco_encerramento_unitario):''):'em aberto'}</td><td class="${x.resultado_tributavel>0?'pos':x.resultado_tributavel<0?'neg':'mut'}">${x.resultado_tributavel!=null?brl(x.resultado_tributavel):'—'}</td><td>${x.desfecho?'':`<button class="go" title="Registrar saída" aria-label="Registrar saída" data-op="${x.id}">🔚</button> `+excluivel('opcoes',x.id)}</td></tr>`;
  h+='</table></div>';
@@ -334,6 +334,7 @@ async function lanc(){const [a,p,r,t,ps,op,pend]=await Promise.all([api('lancame
  document.querySelectorAll('#lanc [data-pv]').forEach(b=>b.onclick=()=>abrirModalPv(b.dataset.pv));document.querySelectorAll('#lanc [data-at]').forEach(b=>b.onclick=()=>abrirModal(b.dataset.at));$('#novoat').onclick=()=>abrirModal('');
  document.querySelectorAll('#lanc [data-eq]').forEach(b=>b.onclick=()=>abrirModalEq(b.dataset.eq));
  document.querySelectorAll('#lanc [data-op]').forEach(b=>b.onclick=()=>abrirModalOp(+b.dataset.op));$('#novoop').onclick=()=>abrirModalOp(0);
+ $('#montarEstL').onclick=abrirModalEst;
  document.querySelectorAll('#lanc [data-rf]').forEach(b=>b.onclick=()=>abrirModalRf(b.dataset.rf));$('#novotit').onclick=()=>abrirModalRf('novo');
  ligarCancel('#lanc');if(window._modal!=null)abrirModal(window._modal);else if(window._modalRf!=null)abrirModalRf(window._modalRf);else if(window._modalPv!=null)abrirModalPv(window._modalPv);}
 function ligarCancel(raiz){document.querySelectorAll(raiz+' [data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir este lançamento definitivamente? Não dá para desfazer.'))return;try{await del('lancamentos/'+b.dataset.del);lanc();}catch(e){alert(e.message);}});document.querySelectorAll(raiz+' [data-c]').forEach(b=>b.onclick=async()=>{const m=prompt('Motivo do cancelamento:');if(!m)return;try{await post('lancamentos/'+b.dataset.c+'/cancelar',{motivo:m});lanc();}catch(e){alert(e.message);}});}
@@ -430,7 +431,7 @@ function abrirModalEst(){window._modal=null;window._modalRf=null;window._modalPv
  let chave=crypto.randomUUID();
  f.onsubmit=async ev=>{ev.preventDefault();const b=$('#mesalvar');b.disabled=true;
   try{const c=await post('lancamentos/estrategias/validar',corpo());mostrarConf(c);if(!c.valida)return;
-   await post('lancamentos/estrategias',corpo(),chave);chave=crypto.randomUUID();fecharModal();abertas();}catch(e){falha(e);}finally{b.disabled=false;}};
+   await post('lancamentos/estrategias',corpo(),chave);chave=crypto.randomUUID();fecharModal();aba(abaAtiva);}catch(e){falha(e);}finally{b.disabled=false;}};
  montar();}
 function abrirModalRf(id){window._modalRf=id;window._modal=null;window._modalPv=null;const m0=$('#modal');if(m0)m0.remove();
  const novo=id==='novo',tit=novo?null:window._tit[id];
