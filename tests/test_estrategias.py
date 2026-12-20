@@ -144,3 +144,23 @@ def test_validar_exige_token(client):
 def test_tipo_estrategia_invalido_422(client):
     r = client.post("/v1/opcoes/estrategias", json={**EST, "tipo_estrategia": "borboleta"}, headers=H)
     assert r.status_code == 422
+
+
+# ---------- montar com lançamentos existentes ----------
+HP = {"Authorization": "Bearer painel-teste"}
+
+
+def test_vincular_exige_token(client):
+    corpo = {"tipo_estrategia": "iron_condor", "operacao_ids": [1, 2, 3, 4]}
+    for url in ("/painel/api/lancamentos/estrategias/vincular", "/painel/api/lancamentos/estrategias/vincular/validar"):
+        assert client.post(url, json=corpo).status_code == 401
+    assert client.get("/painel/api/lancamentos/estrategias/elegiveis").status_code == 401
+
+
+@pytest.mark.parametrize("corpo", [
+    {"tipo_estrategia": "iron_condor", "operacao_ids": []},
+    {"tipo_estrategia": "iron_condor", "operacao_ids": [1, 1, 2, 3]},
+    {"tipo_estrategia": "borboleta", "operacao_ids": [1, 2]},
+    {"operacao_ids": [1, 2]}])
+def test_vincular_entrada_invalida_422(client, corpo):
+    assert client.post("/painel/api/lancamentos/estrategias/vincular", json=corpo, headers=HP).status_code == 422

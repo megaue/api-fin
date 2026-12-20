@@ -295,3 +295,144 @@ def listar_estrategias(
         for i in itens:
             i["perna_detalhe"] = pernas.get(i["id"], [])
     return {"total": total, "limit": limit, "offset": offset, "itens": itens}
+
+
+# ---------- montar estratégia a partir de lançamentos que já existem ----------
+class VincularIn(BaseModel):
+    tipo_estrategia: TipoEstrategia
+    operacao_ids: list[int] = Field(min_length=1, max_length=12)
+    nome: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _regras(self):
+        if len(set(self.operacao_ids)) != len(self.operacao_ids):
+            raise ValueError("lançamento repetido na seleção")
+        return self
+
+
+SQL_LANCAMENTOS = """
+SELECT o.id, o.lado, o.tipo, o.serie, o.strike AS strike_lancamento, a.strike AS strike_cadastro,
+       coalesce(o.strike, a.strike) AS strike, o.quantidade, o.premio_unitario, o.data_abertura, o.regime,
+       o.ativo_objeto, a.vencimento, o.estrategia_id, g.nome AS estrategia_nome, o.desfecho, o.lote_origem_id,
+       EXISTS (SELECT 1 FROM cotacoes.operacao_opcao c WHERE c.lote_origem_id = o.id) AS saida_parcial
+FROM cotacoes.operacao_opcao o
+LEFT JOIN cotacoes.ativo a ON a.codigo = o.serie
+LEFT JOIN cotacoes.estrategia_opcao g ON g.id = o.estrategia_id
+"""
+_ELEGIVEL = ("o.desfecho IS NULL AND o.estrategia_id IS NULL AND o.lote_origem_id IS NULL "
+             "AND NOT EXISTS (SELECT 1 FROM cotacoes.operacao_opcao c WHERE c.lote_origem_id = o.id)")
+
+
+def lancamentos_elegiveis(cur) -> list[dict]:
+    """Lançamentos de opção em aberto, fora de estratégia e sem saída parcial: podem virar perna."""
+    cur.execute(SQL_LANCAMENTOS + f" WHERE {_ELEGIVEL} ORDER BY a.vencimento NULLS LAST, o.serie, o.id")
+    return cur.fetchall()
+
+
+def conferir_lancamentos(cur, req: VincularIn, travar: bool = False) -> dict:
+    """Confere a montagem com os lançamentos escolhidos (mesma regra de `estrategias.conferir`) e monta o
+    cabeçalho: ativo-objeto dos lançamentos, data = abertura mais antiga, vencimento = cadastro das séries."""
+    cur.execute(SQL_LANCAMENTOS + " WHERE o.id = ANY(%s) ORDER BY o.id" + (" FOR UPDATE OF o" if travar else ""),
+                (req.operacao_ids,))
+    rows = cur.fetchall()
+    erros: list[str] = []
+    avisos: list[str] = []
+    faltam = set(req.operacao_ids) - {r["id"] for r in rows}
+    if faltam:
+        erros.append(f"lançamento(s) não encontrado(s): {', '.join(map(str, sorted(faltam)))}")
+    for r in rows:
+        nome = f"{r['serie']} (#{r['id']})"
+        if r["desfecho"] is not None:
+            erros.append(f"{nome} já foi encerrado ({r['desfecho']})")
+        elif r["estrategia_id"] is not None:
+            erros.append(f"{nome} já pertence à estratégia {r['estrategia_nome']}")
+        elif r["lote_origem_id"] is not None:
+            erros.append(f"{nome} é a parte encerrada de outro lote")
+        elif r["saida_parcial"]:
+            erros.append(f"{nome} já teve saída parcial; não dá para usar como perna")
+        if r["strike"] is None:
+            erros.append(f"{nome} está sem strike (nem no lançamento nem no cadastro da série)")
+    estrito = req.tipo_estrategia != "personalizada"
+    vencs = sorted({r["vencimento"] for r in rows if r["vencimento"] is not None})
+    vencimento = vencs[-1] if vencs else None
+    if not vencs and rows:
+        erros.append("nenhuma das séries tem vencimento no cadastro de ativos")
+    elif len(vencs) > 1:
+        msg = "os lançamentos têm vencimentos diferentes: " + ", ".join(f"{v:%d/%m/%Y}" for v in vencs)
+        (erros if estrito else avisos).append(msg)
+    sem_venc = [r["serie"] for r in rows if r["vencimento"] is None]
+    if sem_venc and vencs:
+        avisos.append(f"série(s) sem vencimento no cadastro: {', '.join(sem_venc)}")
+    objetos = {r["ativo_objeto"] for r in rows if r["ativo_objeto"]}
+    ativo = next(iter(objetos)) if len(objetos) == 1 else None
+    if len(objetos) > 1:
+        erros.append("os lançamentos estão ligados a ativos-objeto diferentes: " + ", ".join(sorted(objetos)))
+    if ativo is None and not erros and rows:
+        cur.execute("SELECT ativo_objeto FROM cotacoes.raiz_ativo WHERE raiz = %s", (rows[0]["serie"][:4],))
+        r0 = cur.fetchone()
+        ativo = r0["ativo_objeto"] if r0 else None
+        if ativo is None:
+            erros.append("lançamentos sem ativo-objeto: vincule o ativo na aba Exposição e tente de novo")
+    resumo = None
+    if not erros:
+        for r in rows:
+            if None not in (r["strike_lancamento"], r["strike_cadastro"]) and r["strike_lancamento"] != r["strike_cadastro"]:
+                erros.append(f"{r['serie']} (#{r['id']}): strike do lançamento {r['strike_lancamento']:f} "
+                             f"diferente do cadastro da série {r['strike_cadastro']:f}")
+        c = conferir(req.tipo_estrategia, rows, vencimento, ativo)
+        erros += c["erros"]
+        avisos += c["avisos"]
+        resumo = c["resumo"]
+    data = min((r["data_abertura"] for r in rows), default=None)
+    nome = (req.nome or "").strip() or f"{TIPOS_ESTRATEGIA[req.tipo_estrategia]} {ativo or ''}".strip()
+    return {"valida": not erros, "erros": erros, "avisos": avisos, "resumo": resumo,
+            "estrategia": {"nome": nome, "tipo_estrategia": req.tipo_estrategia, "ativo_objeto": ativo,
+                           "data_entrada": data, "vencimento": vencimento},
+            "pernas": [{k: r[k] for k in ("id", "lado", "tipo", "serie", "strike", "quantidade", "premio_unitario",
+                                          "data_abertura", "vencimento")} for r in rows]}
+
+
+def validar_vinculo(req: VincularIn, request: Request) -> dict:
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return conferir_lancamentos(cur, req)
+
+
+def vincular_estrategia(req: VincularIn, request: Request) -> dict:
+    """Cria o cabeçalho e liga os lançamentos a ele (operacao_opcao.estrategia_id). Nada é gravado se a
+    conferência apontar erro."""
+    try:
+        with request.app.state.write_pool.connection() as conn:
+            with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                c = conferir_lancamentos(cur, req, travar=True)
+                if not c["valida"]:
+                    raise HTTPException(422, "Estratégia montada incorretamente: " + "; ".join(c["erros"]))
+                e = c["estrategia"]
+                cur.execute("INSERT INTO cotacoes.estrategia_opcao (nome, ativo_objeto, data_entrada, vencimento, tipo) "
+                            "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                            (e["nome"], e["ativo_objeto"], e["data_entrada"], e["vencimento"], e["tipo_estrategia"]))
+                id_ = cur.fetchone()["id"]
+                cur.execute("UPDATE cotacoes.operacao_opcao SET estrategia_id = %s WHERE id = ANY(%s)",
+                            (id_, req.operacao_ids))
+    except pgerr.UniqueViolation:
+        raise HTTPException(409, "já existe estratégia com este nome, ativo-objeto e data de entrada: mude o nome")
+    except pgerr.UndefinedColumn:
+        raise HTTPException(503, "banco sem a coluna estrategia_opcao.tipo: aplicar sql/013_estrategia_tipo.sql")
+    return _detalhe(request, id_)
+
+
+@router.get("/estrategias/elegiveis")
+def elegiveis(request: Request):
+    """Lançamentos que podem ser ligados a uma estratégia nova."""
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return {"itens": lancamentos_elegiveis(cur)}
+
+
+@router.post("/estrategias/vincular/validar")
+def vincular_validar(req: VincularIn, request: Request):
+    return validar_vinculo(req, request)
+
+
+@router.post("/estrategias/vincular", status_code=201,
+             responses={409: {"description": "Nome repetido"}, 422: {"description": "Montagem incorreta"}})
+def vincular_rota(req: VincularIn, request: Request):
+    return vincular_estrategia(req, request)

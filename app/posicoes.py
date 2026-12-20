@@ -16,7 +16,8 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .encerramento import EncerramentoIn, encerrar
-from .opcoes import EstrategiaOpcaoIn, OperacaoOpcaoIn, criar_estrategia, criar_operacao, validar_estrategia
+from .opcoes import (EstrategiaOpcaoIn, OperacaoOpcaoIn, VincularIn, criar_estrategia, criar_operacao,
+                     lancamentos_elegiveis, validar_estrategia, validar_vinculo, vincular_estrategia)
 from .painel import SQL_PRECOS, _q, autenticar_painel, preco_atual, subjacente
 
 router = APIRouter(prefix="/painel/api", tags=["painel-posicoes"], dependencies=[Depends(autenticar_painel)])
@@ -272,6 +273,25 @@ def lancar_estrategia(req: EstrategiaOpcaoIn, request: Request):
 def conferir_estrategia(req: EstrategiaOpcaoIn, request: Request):
     """Montagem manual: confere as pernas sem gravar (erros, avisos e resumo)."""
     return validar_estrategia(req, request)
+
+
+@router.get("/lancamentos/estrategias/elegiveis")
+def estrategia_elegiveis(request: Request):
+    """Lançamentos de opção abertos que podem ser ligados a uma estratégia nova."""
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return {"itens": lancamentos_elegiveis(cur)}
+
+
+@router.post("/lancamentos/estrategias/vincular/validar")
+def estrategia_vincular_validar(req: VincularIn, request: Request):
+    """Confere a estratégia montada com lançamentos existentes, sem gravar."""
+    return validar_vinculo(req, request)
+
+
+@router.post("/lancamentos/estrategias/vincular", status_code=201)
+def estrategia_vincular(req: VincularIn, request: Request):
+    """Cria a estratégia e liga os lançamentos escolhidos a ela (só se a conferência passar)."""
+    return vincular_estrategia(req, request)
 
 
 @router.post("/lancamentos/opcoes/{operacao_id}/encerramento")
