@@ -181,11 +181,16 @@ async function ir(mes){const d=await api('ir'+(mes?'?mes='+mes:''));const m=d.me
  <div class="card">DARF ${d.darf.codigo}<b style="font-size:14px">${esc(d.darf.vencimento)}</b></div>
  <div class="scroll"><table><tr><th>Categoria</th><th>Resultado</th><th>Prejuízo anterior</th><th>Compensado</th><th>Base</th><th>Alíq.</th><th>Imposto</th><th>Prejuízo a levar</th></tr>`;
  for(const[c,n]of[['swing','Swing trade'],['day','Day trade']]){const x=d.categorias[c];
-  h+=`<tr><td>${n}</td><td>${val(x.resultado)}</td><td>${brl(x.prejuizo_anterior)}</td><td>${brl(x.prejuizo_compensado)}</td><td>${brl(x.base_calculo)}</td><td>${x.aliquota*100}%</td><td><b>${brl(x.imposto)}</b></td><td>${brl(x.prejuizo_a_compensar)}</td></tr>`;}
+  h+=`<tr><td>${n}</td><td>${val(x.resultado)}</td><td>${brl(x.prejuizo_anterior)}</td><td>${brl(x.prejuizo_compensado)}</td><td>${brl(x.base_calculo)}</td><td>${x.aliquota*100}%</td><td><b>${brl(x.imposto)}</b></td><td>${brl(x.prejuizo_a_compensar)}</td></tr>`;
+  if(+x.resultado_acoes||+x.vendas_acoes)h+=`<tr class="mut"><td colspan="8" class="l">↳ opções ${val(x.resultado_opcoes)} · ações ${val(x.resultado_acoes)}${+x.acoes_isento?' (isento: '+brl(x.acoes_isento)+', vendas '+brl(x.vendas_acoes)+' ≤ R$ 20 mil)':' · vendas de ações '+brl(x.vendas_acoes)}</td></tr>`;}
  h+='</table></div><h3>Operações encerradas no mês</h3><div class="scroll"><table><tr><th>Série</th><th>Vencimento</th><th>Strike</th><th>Regime</th><th>Desfecho</th><th>Data</th><th>Qtd</th><th>Resultado</th></tr>';
  for(const o of d.operacoes)h+=`<tr><td>${esc(o.serie)} ${esc(o.lado)}</td><td>${esc(o.vencimento)}</td><td>${o.strike??'—'}</td><td>${esc(o.regime)}</td><td>${esc(o.desfecho)}</td><td>${esc(o.data_desfecho)}</td><td>${o.quantidade}</td><td>${val(o.resultado_tributavel)}</td></tr>`;
  if(!d.operacoes.length)h+='<tr><td colspan="6" class="mut l">Sem operações encerradas no mês.</td></tr>';
  h+='</table></div>';
+ if(d.vendas_acoes.length){h+='<h3>Vendas de ações no mês</h3><div class="scroll"><table><tr><th>Ativo</th><th>Data</th><th>Regime</th><th>Qtd</th><th>Valor vendido</th><th>Resultado</th></tr>';
+  for(const a of d.vendas_acoes)h+=`<tr><td>${esc(a.ativo)}</td><td>${esc(a.data)}</td><td>${esc(a.regime)}${a.exercicio_opcao?' (exercício: resultado na opção)':''}</td><td>${num(a.quantidade)}</td><td>${brl(a.valor_venda)}</td><td>${val(a.resultado)}</td></tr>`;
+  h+='</table></div>';}
+ if(d.acoes_pendentes.length)h+=`<p class="aviso">Ações fora do cálculo: ${d.acoes_pendentes.map(a=>esc(a.ativo)+' '+esc(a.data)+' ('+esc(a.motivo)+')').join('; ')}.</p>`;
  if(d.sem_resultado.length)h+=`<p class="aviso">${d.sem_resultado.length} operação(ões) sem resultado tributável calculado (exercício de PUT vendida ou dado a revisar): ${d.sem_resultado.map(o=>esc(o.serie)+' #'+o.id).join(', ')}.</p>`;
  $('#ir').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;$('#mes').onchange=e=>e.target.value&&ir(e.target.value).catch(x=>$('#ir').innerHTML=esc(x.message));}
 function graficoRent(d,pj=[]){
@@ -336,14 +341,14 @@ function abrirModal(at){window._modal=at;window._modalRf=null;window._modalPv=nu
  const ls=(window._acoes[at]||[]).slice().sort((x,y)=>(y.data+String(y.id).padStart(12,'0')).localeCompare(x.data+String(x.id).padStart(12,'0')));
  let h=`<div class="mbox"><div class="mtop"><h3 style="margin:0">${at?'Lançamentos — '+esc(at):'Novo lançamento de ação'}</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>`;
  const ativoCampo=at?`<input type="hidden" name="ativo" value="${esc(at)}">`:campo('ativo','Ativo','text','size="8" required');
- h+=formulario('fm',ativoCampo+campo('data','Data','date',`value="${hoje()}" required`)+sel('tipo','Operação',[['compra','Compra'],['venda','Venda'],['saldo_inicial','Saldo inicial']])+campo('quantidade','Qtd','number','step="any" min="0" required')+campo('preco','Preço','number','step="any" min="0" required')+campo('taxas','Taxas','number','step="any" min="0"'));
+ h+=formulario('fm',ativoCampo+campo('data','Data','date',`value="${hoje()}" required`)+sel('tipo','Operação',[['compra','Compra'],['venda','Venda'],['saldo_inicial','Saldo inicial']])+campo('quantidade','Qtd','number','step="any" min="0" required')+campo('preco','Preço','number','step="any" min="0" required')+campo('taxas','Taxas','number','step="any" min="0"')+sel('regime','Regime',[['Comum','Comum'],['Day trade','Day trade']])+sel('exercicio_opcao','Origem',[['false','Negociação'],['true','Exercício de opção']]));
  if(at){h+='<div class="scroll"><table><tr><th>Data</th><th>Tipo</th><th>Qtd</th><th>Preço</th><th>Taxas</th><th></th></tr>';
-  for(const x of ls)h+=`<tr class="${x.cancelado_em?'mut':''}"><td>${esc(x.data)}</td><td>${esc(x.tipo)}</td><td>${num(x.quantidade)}</td><td>${brl(x.preco)}</td><td>${brl(x.taxas)}</td><td>${cancelavel('acoes',x)}</td></tr>`;
+  for(const x of ls)h+=`<tr class="${x.cancelado_em?'mut':''}"><td>${esc(x.data)}</td><td>${esc(x.tipo)}${x.regime==='Day trade'?' · day trade':''}${x.exercicio_opcao?' · exercício':''}</td><td>${num(x.quantidade)}</td><td>${brl(x.preco)}</td><td>${brl(x.taxas)}</td><td>${cancelavel('acoes',x)}</td></tr>`;
   h+='</table></div>';}
  h+='</div>';
  const d=document.createElement('div');d.id='modal';d.className='moverlay';d.innerHTML=h;document.body.appendChild(d);
  d.onclick=ev=>{if(ev.target===d)fecharModal();};$('#mfechar').onclick=fecharModal;
- ligar('fm','lancamentos/acoes',o=>{for(const k of['quantidade','preco','taxas'])if(k in o)o[k]=+o[k];if(!at)window._modal=o.ativo.toUpperCase();return o;});
+ ligar('fm','lancamentos/acoes',o=>{for(const k of['quantidade','preco','taxas'])if(k in o)o[k]=+o[k];o.exercicio_opcao=o.exercicio_opcao==='true';if(!at)window._modal=o.ativo.toUpperCase();return o;});
  ligarCancel('#modal');}
 const botEq=c=>{const p=window._pend&&window._pend[c];return ` <button class="go" title="${p?'Equivalência de margem com problema: '+esc(p.motivo||''):'Equivalência de margem'}" aria-label="Equivalência de margem" data-eq="${esc(c)}">${p?'⚠️🔗':'🔗'}</button>`;};
 async function abrirModalEq(app,edit){window._modal=null;window._modalRf=null;window._modalPv=null;const m0=$('#modal');if(m0)m0.remove();

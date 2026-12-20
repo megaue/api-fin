@@ -54,26 +54,90 @@ def _q(v) -> Decimal:
     return Decimal(v).quantize(_D2, ROUND_HALF_UP)
 
 
-def apurar_ir(ops: list[dict]) -> list[dict]:
-    """Apuração mensal por categoria (swing / day trade), com compensação de prejuízo.
+LIMITE_ISENCAO_ACOES = Decimal("20000")  # IN RFB 1585/2015, art. 59, I: vendas de ações à vista (comum) no mês
+CATEGORIAS = ("swing", "day")
 
-    ops: dicts com data_desfecho, regime, resultado_tributavel (já líquido de taxas).
-    Prejuízo só compensa na mesma categoria e é levado para meses seguintes.
-    Retorna uma linha por mês com o detalhe por categoria.
+
+def _cat(regime: str | None) -> str:
+    return "day" if regime == "Day trade" else "swing"
+
+
+def resultados_acoes_ir(lancs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Vendas de ações para a apuração de IR.
+
+    Comum: (preço − PM) × qtd − taxas da venda, com o PM das compras comuns (mesma regra de posicao_acoes).
+    Day trade: por ativo e dia, valor vendido − valor comprado − taxas do dia; exige compra e venda da mesma
+    quantidade no dia (senão vai para pendências: separe a parte que ficou em carteira como 'Comum').
+    Venda por exercício de opção: resultado zero aqui (já está na opção), mas o valor conta no limite de R$ 20 mil.
     """
-    por: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
-    meses = set()
+    itens, pend = [], []
+    pos: dict[str, list[Decimal]] = {}  # ativo -> [quantidade, preço médio]
+    dt: dict[tuple, dict] = {}
+    for l in sorted((x for x in lancs if not x.get("cancelado_em")), key=lambda x: (x["data"], x["id"])):
+        q, pr, tx = Decimal(l["quantidade"]), Decimal(l["preco"]), Decimal(l.get("taxas") or 0)
+        if l.get("regime", "Comum") == "Day trade":
+            d = dt.setdefault((l["data"], l["ativo"]), {"cq": Decimal(0), "cv": Decimal(0), "vq": Decimal(0),
+                                                        "vv": Decimal(0), "tx": Decimal(0), "ids": []})
+            k = ("vq", "vv") if l["tipo"] == "venda" else ("cq", "cv")
+            d[k[0]] += q
+            d[k[1]] += q * pr
+            d["tx"] += tx
+            d["ids"].append(l["id"])
+            continue
+        p = pos.setdefault(l["ativo"], [Decimal(0), Decimal(0)])
+        if l["tipo"] == "venda":
+            if q > p[0]:
+                pend.append({"data": l["data"], "ativo": l["ativo"], "ids": [l["id"]],
+                             "motivo": f"venda de {q} excede a posição ({p[0]})"})
+                continue
+            exerc = bool(l.get("exercicio_opcao"))
+            itens.append({"data": l["data"], "ativo": l["ativo"], "regime": "Comum", "quantidade": q,
+                          "valor_venda": q * pr, "exercicio_opcao": exerc,
+                          "resultado": Decimal(0) if exerc else (pr - p[1]) * q - tx})
+            p[0] -= q
+        else:
+            novo = p[0] + q
+            p[1] = (p[0] * p[1] + q * pr + tx) / novo
+            p[0] = novo
+    for (dia, ativo), d in sorted(dt.items()):
+        if d["cq"] != d["vq"]:
+            pend.append({"data": dia, "ativo": ativo, "ids": d["ids"],
+                         "motivo": f"day trade com compra ({d['cq']}) e venda ({d['vq']}) de quantidades diferentes"})
+            continue
+        itens.append({"data": dia, "ativo": ativo, "regime": "Day trade", "quantidade": d["vq"],
+                      "valor_venda": d["vv"], "exercicio_opcao": False, "resultado": d["vv"] - d["cv"] - d["tx"]})
+    return itens, pend
+
+
+def apurar_ir(ops: list[dict], acoes: list[dict] = ()) -> list[dict]:
+    """Apuração mensal por categoria (comum/"swing" e day trade), com compensação de prejuízo.
+
+    ops: opções, dicts com data_desfecho, regime, resultado_tributavel (já líquido de taxas).
+    acoes: vendas de ações (saída de resultados_acoes_ir): data, regime, resultado, valor_venda.
+    IN RFB 1585/2015: ações e opções somam e compensam prejuízo entre si dentro da mesma categoria (art. 64);
+    day trade só com day trade (art. 65 §§ 10-11). Lucro líquido com ações comuns é isento no mês em que as vendas
+    de ações não passam de R$ 20 mil (art. 59, I); prejuízo nesse mês continua compensável.
+    Prejuízo é levado para os meses seguintes. Retorna uma linha por mês com o detalhe por categoria.
+    """
+    zero = lambda: {"opcoes": Decimal(0), "acoes": Decimal(0), "vendas_acoes": Decimal(0)}
+    por: dict[tuple[str, str], dict] = defaultdict(zero)
     for o in ops:
-        mes = o["data_desfecho"].strftime("%Y-%m")
-        cat = "day" if o["regime"] == "Day trade" else "swing"
-        por[(mes, cat)] += Decimal(o["resultado_tributavel"])
-        meses.add(mes)
-    saldo = {"swing": Decimal(0), "day": Decimal(0)}  # prejuízo acumulado a compensar (>= 0)
+        por[(o["data_desfecho"].strftime("%Y-%m"), _cat(o["regime"]))]["opcoes"] += Decimal(o["resultado_tributavel"])
+    for a in acoes:
+        x = por[(a["data"].strftime("%Y-%m"), _cat(a["regime"]))]
+        x["acoes"] += Decimal(a["resultado"])
+        x["vendas_acoes"] += Decimal(a["valor_venda"])
+    meses = sorted({m for m, _ in por})
+    saldo = {c: Decimal(0) for c in CATEGORIAS}  # prejuízo acumulado a compensar (>= 0)
     saida = []
-    for mes in sorted(meses):
-        linha = {"mes": mes, "categorias": {}, "resultado_mes": Decimal(0), "imposto_devido": Decimal(0)}
-        for cat in ("swing", "day"):
-            res = por.get((mes, cat), Decimal(0)).quantize(_D2)
+    for mes in meses:
+        linha = {"mes": mes, "categorias": {}, "resultado_mes": Decimal(0), "resultado_opcoes_mes": Decimal(0),
+                 "imposto_devido": Decimal(0)}
+        for cat in CATEGORIAS:
+            x = por.get((mes, cat)) or zero()
+            r_op, r_ac = x["opcoes"].quantize(_D2), x["acoes"].quantize(_D2)
+            isento = r_ac if (cat == "swing" and r_ac > 0 and x["vendas_acoes"] <= LIMITE_ISENCAO_ACOES) else Decimal(0)
+            res = r_op + r_ac - isento
             ant = saldo[cat]
             if res < 0:
                 usado, base, novo = Decimal(0), Decimal(0), ant - res
@@ -83,12 +147,14 @@ def apurar_ir(ops: list[dict]) -> list[dict]:
             imp = (base * ALIQUOTAS[cat]).quantize(_D2, ROUND_HALF_UP)
             saldo[cat] = novo
             linha["categorias"][cat] = {
-                "resultado": res, "prejuizo_anterior": ant.quantize(_D2), "prejuizo_compensado": usado.quantize(_D2),
+                "resultado": res, "resultado_opcoes": r_op, "resultado_acoes": r_ac, "acoes_isento": isento,
+                "vendas_acoes": x["vendas_acoes"].quantize(_D2),
+                "prejuizo_anterior": ant.quantize(_D2), "prejuizo_compensado": usado.quantize(_D2),
                 "base_calculo": base.quantize(_D2), "aliquota": ALIQUOTAS[cat], "imposto": imp,
                 "prejuizo_a_compensar": novo.quantize(_D2)}
-            linha["resultado_mes"] += res
+            linha["resultado_mes"] += r_op + r_ac
+            linha["resultado_opcoes_mes"] += r_op
             linha["imposto_devido"] += imp
-        linha["resultado_mes"] = linha["resultado_mes"].quantize(_D2)
         saida.append(linha)
     return saida
 
@@ -111,42 +177,63 @@ def _fechadas(request: Request) -> tuple[list[dict], list[dict]]:
     return com, sem
 
 
+def _acoes_ir(request: Request) -> tuple[list[dict], list[dict]]:
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT * FROM cotacoes.acao_lancamento WHERE cancelado_em IS NULL")
+        return resultados_acoes_ir(cur.fetchall())
+
+
+def _vazio(cat: str, saldo: dict | None) -> dict:
+    p = saldo[cat]["prejuizo_a_compensar"] if saldo else Decimal(0)
+    z = Decimal(0)
+    return {"resultado": z, "resultado_opcoes": z, "resultado_acoes": z, "acoes_isento": z, "vendas_acoes": z,
+            "prejuizo_anterior": p, "prejuizo_compensado": z, "base_calculo": z, "aliquota": ALIQUOTAS[cat],
+            "imposto": z, "prejuizo_a_compensar": p}
+
+
 @router.get("/ir")
 def ir(request: Request, mes: Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")] = None):
     """IR estimado do mês (default: mês corrente), considerando prejuízos de meses anteriores."""
     mes = mes or date.today().strftime("%Y-%m")
     com, sem = _fechadas(request)
+    acoes, pend_acoes = _acoes_ir(request)
     # meses sem operação no meio também precisam existir para o saldo de prejuízo, mas ele só muda com operação
-    linhas = apurar_ir([o for o in com if o["data_desfecho"].strftime("%Y-%m") <= mes])
+    linhas = apurar_ir([o for o in com if o["data_desfecho"].strftime("%Y-%m") <= mes],
+                       [a for a in acoes if a["data"].strftime("%Y-%m") <= mes])
     atual = next((l for l in linhas if l["mes"] == mes), None)
     if atual is None:
         saldo = linhas[-1]["categorias"] if linhas else None
-        atual = {"mes": mes, "resultado_mes": Decimal(0), "imposto_devido": Decimal(0), "categorias": {
-            c: {"resultado": Decimal(0), "prejuizo_anterior": saldo[c]["prejuizo_a_compensar"] if saldo else Decimal(0),
-                "prejuizo_compensado": Decimal(0), "base_calculo": Decimal(0), "aliquota": ALIQUOTAS[c],
-                "imposto": Decimal(0), "prejuizo_a_compensar": saldo[c]["prejuizo_a_compensar"] if saldo else Decimal(0)}
-            for c in ("swing", "day")}}
+        atual = {"mes": mes, "resultado_mes": Decimal(0), "resultado_opcoes_mes": Decimal(0),
+                 "imposto_devido": Decimal(0), "categorias": {c: _vazio(c, saldo) for c in CATEGORIAS}}
     ops_mes = [o for o in com if o["data_desfecho"].strftime("%Y-%m") == mes]
     pend = [o for o in sem if o["data_desfecho"].strftime("%Y-%m") == mes]
+    acoes_mes = [a for a in acoes if a["data"].strftime("%Y-%m") == mes]
+    pend_acoes_mes = [a for a in pend_acoes if a["data"].strftime("%Y-%m") == mes]
     ano, m = int(mes[:4]), int(mes[5:])
     vence = f"{ano + (m == 12)}-{(m % 12) + 1:02d}"
-    return {**atual, "operacoes": ops_mes, "sem_resultado": pend, "darf": {"codigo": 6015, "competencia": mes,
+    return {**atual, "operacoes": ops_mes, "sem_resultado": pend, "vendas_acoes": acoes_mes,
+            "acoes_pendentes": pend_acoes_mes, "darf": {"codigo": 6015, "competencia": mes,
             "vencimento": f"último dia útil de {vence}"},
-            "aviso": "Estimativa. Opções: 15% swing / 20% day trade, sem isenção dos R$ 20 mil; prejuízo compensa só "
-                     "na mesma categoria. IRRF (dedo-duro) não considerado."}
+            "aviso": "Estimativa (IN RFB 1585/2015). Ações e opções somam e compensam prejuízo entre si: comum 15% "
+                     "(art. 64), day trade 20% só com day trade (art. 65). Lucro com ações comuns é isento se as vendas "
+                     "de ações no mês não passam de R$ 20 mil (art. 59); opções não têm isenção. Venda de ações por "
+                     "exercício conta no limite, mas o resultado fica na opção. IRRF (dedo-duro) não considerado."}
 
 
 @router.get("/historico")
 def historico(request: Request):
     com, _ = _fechadas(request)
-    linhas = apurar_ir(com)
+    acoes, _ = _acoes_ir(request)
+    linhas = apurar_ir(com, acoes)
     acum = Decimal(0)
     itens = []
-    for l in linhas:
-        acum += l["resultado_mes"]
-        itens.append({"mes": l["mes"], "resultado_mes": l["resultado_mes"], "acumulado": acum.quantize(_D2),
-                      "imposto_devido": l["imposto_devido"],
-                      "swing": l["categorias"]["swing"]["resultado"], "day": l["categorias"]["day"]["resultado"],
+    for l in linhas:  # resultado/acumulado/swing/day = só opções (gráficos); IR = apuração com ações
+        acum += l["resultado_opcoes_mes"]
+        itens.append({"mes": l["mes"], "resultado_mes": l["resultado_opcoes_mes"], "acumulado": acum.quantize(_D2),
+                      "imposto_devido": l["imposto_devido"], "resultado_acoes": sum(
+                          (l["categorias"][c]["resultado_acoes"] for c in CATEGORIAS), Decimal(0)),
+                      "swing": l["categorias"]["swing"]["resultado_opcoes"],
+                      "day": l["categorias"]["day"]["resultado_opcoes"],
                       "operacoes": [o for o in com if o["data_desfecho"].strftime("%Y-%m") == l["mes"]]})
     with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute("""SELECT r.estrategia_id, r.nome, r.ativo_objeto, s.situacao, r.resultado_realizado, r.pernas_abertas,

@@ -4,7 +4,7 @@ from decimal import Decimal
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.painel import apurar_ir, marcar, preco_atual
+from app.painel import apurar_ir, marcar, preco_atual, resultados_acoes_ir
 from app.config import settings
 
 
@@ -27,6 +27,77 @@ def test_prejuizo_parcial_e_acumulado():
     assert r[1]["categorias"]["swing"]["imposto"] == 0
     assert r[1]["categorias"]["swing"]["prejuizo_a_compensar"] == Decimal("300.00")
     assert r[2]["categorias"]["swing"]["base_calculo"] == Decimal("100.00")
+
+
+def venda(d, v, valor="50000", regime="Comum", exercicio=False):
+    return {"data": date.fromisoformat(d), "regime": regime, "resultado": Decimal(v), "valor_venda": Decimal(valor),
+            "exercicio_opcao": exercicio}
+
+
+def test_prejuizo_em_acao_compensa_lucro_em_opcao():
+    r = apurar_ir([op("2026-02-10", "Comum", "1000")], [venda("2026-01-10", "-400")])
+    fev = r[1]["categorias"]["swing"]
+    assert r[0]["categorias"]["swing"]["prejuizo_a_compensar"] == Decimal("400.00")
+    assert fev["prejuizo_compensado"] == Decimal("400.00") and fev["imposto"] == Decimal("90.00")
+
+
+def test_prejuizo_em_opcao_compensa_lucro_em_acao_no_mesmo_mes():
+    r = apurar_ir([op("2026-03-05", "Comum", "-300")], [venda("2026-03-20", "1000")])
+    sw = r[0]["categorias"]["swing"]
+    assert sw["resultado_opcoes"] == Decimal("-300.00") and sw["resultado_acoes"] == Decimal("1000.00")
+    assert sw["base_calculo"] == Decimal("700.00") and sw["imposto"] == Decimal("105.00")
+
+
+def test_isencao_20_mil_so_para_lucro_de_acoes():
+    r = apurar_ir([op("2026-04-02", "Comum", "200")], [venda("2026-04-10", "1500", valor="18000")])
+    sw = r[0]["categorias"]["swing"]
+    assert sw["acoes_isento"] == Decimal("1500.00")
+    assert sw["base_calculo"] == Decimal("200.00") and sw["imposto"] == Decimal("30.00")  # opção não é isenta
+    assert r[0]["resultado_mes"] == Decimal("1700.00")
+
+
+def test_prejuizo_de_acoes_em_mes_isento_continua_compensavel():
+    r = apurar_ir([op("2026-06-10", "Comum", "1000")], [venda("2026-05-10", "-600", valor="5000")])
+    assert r[0]["categorias"]["swing"]["acoes_isento"] == 0
+    assert r[1]["categorias"]["swing"]["prejuizo_compensado"] == Decimal("600.00")
+
+
+def test_venda_por_exercicio_conta_no_limite_mas_nao_no_resultado():
+    r = apurar_ir([], [venda("2026-07-01", "0", valor="15000", exercicio=True), venda("2026-07-02", "800", valor="9000")])
+    sw = r[0]["categorias"]["swing"]
+    assert sw["vendas_acoes"] == Decimal("24000.00") and sw["acoes_isento"] == 0
+    assert sw["imposto"] == Decimal("120.00")
+
+
+def test_day_trade_de_acoes_nao_compensa_com_comum():
+    r = apurar_ir([op("2026-08-10", "Comum", "500")], [venda("2026-08-11", "-500", regime="Day trade")])
+    c = r[0]["categorias"]
+    assert c["swing"]["imposto"] == Decimal("75.00")
+    assert c["day"]["prejuizo_a_compensar"] == Decimal("500.00")
+    r = apurar_ir([op("2026-09-10", "Day trade", "800")], [venda("2026-08-11", "-500", regime="Day trade")])
+    assert r[1]["categorias"]["day"]["base_calculo"] == Decimal("300.00")
+    assert r[1]["categorias"]["day"]["imposto"] == Decimal("60.00")
+
+
+def L(id_, d, tipo, q, pr, tx=0, regime="Comum", exercicio=False):
+    return {"id": id_, "data": date.fromisoformat(d), "ativo": "PETR4", "tipo": tipo, "quantidade": q, "preco": pr,
+            "taxas": tx, "regime": regime, "exercicio_opcao": exercicio, "cancelado_em": None}
+
+
+def test_resultados_acoes_ir():
+    itens, pend = resultados_acoes_ir([
+        L(1, "2026-01-02", "compra", 100, 10), L(2, "2026-01-03", "compra", 100, 20),
+        L(3, "2026-01-05", "venda", 50, 18, tx=5),
+        L(4, "2026-01-06", "compra", 200, 30, regime="Day trade"), L(5, "2026-01-06", "venda", 200, 31, tx=10, regime="Day trade"),
+        L(6, "2026-01-07", "venda", 50, 25, exercicio=True),
+        L(7, "2026-01-08", "compra", 10, 30, regime="Day trade"),
+    ])
+    comum = [i for i in itens if i["regime"] == "Comum"]
+    assert comum[0]["resultado"] == Decimal("145") and comum[0]["valor_venda"] == Decimal("900")
+    assert comum[1]["resultado"] == 0 and comum[1]["exercicio_opcao"]
+    dt = next(i for i in itens if i["regime"] == "Day trade")
+    assert dt["resultado"] == Decimal("190") and dt["valor_venda"] == Decimal("6200")
+    assert len(pend) == 1 and pend[0]["ids"] == [7]
 
 
 def test_marcacao():

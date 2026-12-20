@@ -159,3 +159,23 @@ def test_rotas_de_equivalencia_exigem_token():
 
 def test_upload_mt_painel_exige_token():
     assert TestClient(app).post("/painel/api/margem/importacoes/mt", content=b"x").status_code == 401
+
+
+def test_day_trade_nao_altera_posicao_nem_pm():
+    base = [L(1, "2026-01-01", "compra", 100, 10)]
+    dt = {**L(2, "2026-01-02", "compra", 50, 99), "regime": "Day trade"}
+    dv = {**L(3, "2026-01-02", "venda", 50, 100), "regime": "Day trade"}
+    p = posicao_acoes([*base, dt, dv])["PETR4"]
+    assert p["quantidade"] == 100 and p["preco_medio"] == 10 and p["realizado"] == 0
+
+
+def test_acao_in_regime():
+    import pytest
+    from pydantic import ValidationError
+    from app.posicoes import AcaoIn
+    AcaoIn(data="2026-01-02", ativo="petr4", tipo="venda", quantidade=1, preco=1, regime="Day trade")
+    with pytest.raises(ValidationError):
+        AcaoIn(data="2026-01-02", ativo="PETR4", tipo="saldo_inicial", quantidade=1, preco=1, regime="Day trade")
+    with pytest.raises(ValidationError):
+        AcaoIn(data="2026-01-02", ativo="PETR4", tipo="venda", quantidade=1, preco=1, regime="Day trade",
+               exercicio_opcao=True)

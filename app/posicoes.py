@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from psycopg import errors as pgerr
 from psycopg.rows import dict_row
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .encerramento import EncerramentoIn, encerrar
 from .opcoes import EstrategiaOpcaoIn, OperacaoOpcaoIn, criar_estrategia, criar_operacao
@@ -32,9 +32,11 @@ def _up(v):
 # ---------- cálculo (funções puras) ----------
 def posicao_acoes(lancs: list[dict]) -> dict[str, dict]:
     """Preço médio ponderado por ativo. Compra/saldo inicial somam (taxas entram no custo); venda não altera o PM
-    e realiza (preço − PM) × qtd − taxas. Lançamentos cancelados são ignorados. Venda acima da posição → ValueError."""
+    e realiza (preço − PM) × qtd − taxas. Lançamentos cancelados são ignorados. Venda acima da posição → ValueError.
+    Day trade (compra e venda no mesmo dia) não entra na posição nem no PM: o resultado sai na apuração de IR."""
     pos: dict[str, dict] = {}
-    for l in sorted((x for x in lancs if not x.get("cancelado_em")), key=lambda x: (x["data"], x["id"])):
+    validos = (x for x in lancs if not x.get("cancelado_em") and x.get("regime", "Comum") != "Day trade")
+    for l in sorted(validos, key=lambda x: (x["data"], x["id"])):
         p = pos.setdefault(l["ativo"], {"quantidade": _ZERO, "preco_medio": _ZERO, "custo": _ZERO,
                                         "realizado": _ZERO})
         q, pr, tx = Decimal(l["quantidade"]), Decimal(l["preco"]), Decimal(l.get("taxas") or 0)
@@ -158,23 +160,40 @@ class AcaoIn(BaseModel):
     preco: Decimal = Field(ge=0)
     taxas: Decimal = Field(default=_ZERO, ge=0)
     observacao: str | None = None
+    regime: Literal["Comum", "Day trade"] = "Comum"
+    exercicio_opcao: bool = Field(default=False, description="Compra/venda gerada por exercício de opção. Na venda, o "
+                                  "resultado já está no IR da opção; conta só para o limite de R$ 20 mil.")
     _u = field_validator("ativo", mode="before")(_up)
+
+    @model_validator(mode="after")
+    def _regime(self):
+        if self.regime == "Day trade" and (self.tipo == "saldo_inicial" or self.exercicio_opcao):
+            raise ValueError("day trade só vale para compra/venda comum (sem saldo inicial nem exercício)")
+        if self.exercicio_opcao and self.tipo == "saldo_inicial":
+            raise ValueError("saldo inicial não vem de exercício")
+        return self
+
+
+_ACAO_COLS = ["data", "ativo", "tipo", "quantidade", "preco", "taxas", "observacao"]
 
 
 @router.post("/lancamentos/acoes", status_code=201)
 def lancar_acao(req: AcaoIn, request: Request, idempotency_key: Chave = None):
+    # campos de IR só entram (no INSERT e no hash de idempotência) quando diferentes do padrão,
+    # para que reenvios antigos com a mesma Idempotency-Key continuem batendo
     d = req.model_dump()
+    cols = [*_ACAO_COLS, *(c for c in ("regime", "exercicio_opcao") if d[c] != AcaoIn.model_fields[c].default)]
+    d = {c: d[c] for c in cols}
 
     def antes(cur):
         _garantir_ativo_objeto(cur, req.ativo)
-        cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, cancelado_em "
+        cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, regime, cancelado_em "
                     "FROM cotacoes.acao_lancamento WHERE ativo = %s", (req.ativo,))
         try:  # a posição precisa continuar válida com o novo lançamento (inclusive retroativo)
-            posicao_acoes([*cur.fetchall(), {**d, "id": 10**18, "cancelado_em": None}])
+            posicao_acoes([*cur.fetchall(), {**d, "regime": req.regime, "id": 10**18, "cancelado_em": None}])
         except ValueError as e:
             raise HTTPException(422, str(e))
-    return _inserir(request, "acao_lancamento", ["data", "ativo", "tipo", "quantidade", "preco", "taxas", "observacao"],
-                    d, idempotency_key, antes)
+    return _inserir(request, "acao_lancamento", cols, d, idempotency_key, antes)
 
 
 class ProventoIn(BaseModel):
@@ -462,7 +481,7 @@ def cancelar(tipo: Literal["acoes", "proventos", "rf"], id_: int, req: CancelarI
         if atual["cancelado_em"] is not None:
             raise HTTPException(409, "lançamento já cancelado")
         if tipo == "acoes":  # cancelar uma compra não pode deixar uma venda posterior sem saldo
-            cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, cancelado_em "
+            cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, regime, cancelado_em "
                         "FROM cotacoes.acao_lancamento WHERE ativo = %s AND id <> %s", (atual["ativo"], id_))
             try:
                 posicao_acoes(cur.fetchall())
@@ -495,7 +514,7 @@ def excluir(tipo: Literal["acoes", "proventos", "rf", "opcoes"], id_: int, reque
         if atual is None:
             raise HTTPException(404, "lançamento não encontrado")
         if tipo == "acoes" and atual["cancelado_em"] is None:
-            cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, cancelado_em "
+            cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, regime, cancelado_em "
                         "FROM cotacoes.acao_lancamento WHERE ativo = %s AND id <> %s", (atual["ativo"], id_))
             try:
                 posicao_acoes(cur.fetchall())
