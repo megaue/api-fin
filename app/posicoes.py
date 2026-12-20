@@ -1,6 +1,6 @@
 """Posições (ações, renda fixa, proventos) e exposição das opções, no painel.
 
-Mesma autenticação do painel (PAINEL_TOKEN). Lançamentos nunca são apagados: erro = cancelamento.
+Mesma autenticação do painel (PAINEL_TOKEN). Erro de lançamento: cancelamento (mantém histórico) ou exclusão definitiva (DELETE, com travas).
 Valores de garantia/margem NÃO são calculados aqui (fase 3); o risco máximo das estratégias é indicativo.
 """
 import hashlib
@@ -340,6 +340,48 @@ def cancelar(tipo: Literal["acoes", "proventos", "rf"], id_: int, req: CancelarI
         cur.execute(f"UPDATE cotacoes.{t} SET cancelado_em = now(), motivo_cancelamento = %s WHERE id = %s RETURNING *",
                     (req.motivo, id_))
         return cur.fetchone()
+
+
+
+def bloqueio_exclusao_opcao(op: dict, tem_partes: bool, tem_encerramento: bool, em_perna: bool) -> str | None:
+    """Uma operação de opção só pode ser apagada se for um lote original, em aberto e sem vínculos."""
+    if op.get("lote_origem_id") is not None:
+        return "lote resultante de encerramento parcial: apague a operação original"
+    if op.get("desfecho") is not None or tem_partes or tem_encerramento:
+        return "operação já tem saída registrada (encerramento total ou parcial)"
+    if op.get("estrategia_id") is not None or em_perna:
+        return "operação faz parte de uma estratégia"
+    return None
+
+
+@router.delete("/lancamentos/{tipo}/{id_}")
+def excluir(tipo: Literal["acoes", "proventos", "rf", "opcoes"], id_: int, request: Request):
+    """Exclusão definitiva (pedido do usuário). Bloqueada quando deixaria dados inconsistentes."""
+    t = "operacao_opcao" if tipo == "opcoes" else _TABELAS[tipo]
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(f"SELECT * FROM cotacoes.{t} WHERE id = %s FOR UPDATE", (id_,))
+        atual = cur.fetchone()
+        if atual is None:
+            raise HTTPException(404, "lançamento não encontrado")
+        if tipo == "acoes" and atual["cancelado_em"] is None:
+            cur.execute("SELECT id, data, ativo, tipo, quantidade, preco, taxas, cancelado_em "
+                        "FROM cotacoes.acao_lancamento WHERE ativo = %s AND id <> %s", (atual["ativo"], id_))
+            try:
+                posicao_acoes(cur.fetchall())
+            except ValueError as e:
+                raise HTTPException(422, "exclusão deixaria a posição negativa: " + str(e))
+        if tipo == "opcoes":
+            cur.execute("SELECT EXISTS (SELECT 1 FROM cotacoes.operacao_opcao WHERE lote_origem_id = %s) AS partes, "
+                        "EXISTS (SELECT 1 FROM cotacoes.operacao_opcao_encerramento "
+                        "        WHERE operacao_origem_id = %s OR operacao_encerrada_id = %s) AS enc, "
+                        "EXISTS (SELECT 1 FROM cotacoes.estrategia_opcao_perna WHERE operacao_opcao_id = %s) AS perna",
+                        (id_, id_, id_, id_))
+            v = cur.fetchone()
+            motivo = bloqueio_exclusao_opcao(atual, v["partes"], v["enc"], v["perna"])
+            if motivo:
+                raise HTTPException(409, "não é possível excluir: " + motivo)
+        cur.execute(f"DELETE FROM cotacoes.{t} WHERE id = %s", (id_,))
+        return {"excluido": True, "tipo": tipo, "id": id_}
 
 
 # ---------- leitura ----------

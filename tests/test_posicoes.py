@@ -123,3 +123,20 @@ def test_equivalencia_manual_normaliza_e_valida():
     assert e.app == "VALEA601" and e.b3 is None and e.id_mt == "123"
     with pytest.raises(ValueError):
         EquivalenciaIn(app="VALEA601", id_mt="")
+
+
+def test_exclusao_exige_token_e_tipo_valido():
+    assert TestClient(app).delete("/painel/api/lancamentos/acoes/1").status_code == 401
+    cli = TestClient(app, headers={"Authorization": "Bearer painel-teste"})
+    assert cli.delete("/painel/api/lancamentos/xyz/1").status_code == 422
+
+
+def test_bloqueio_exclusao_opcao():
+    from app.posicoes import bloqueio_exclusao_opcao as b
+    livre = {"lote_origem_id": None, "desfecho": None, "estrategia_id": None}
+    assert b(livre, False, False, False) is None
+    assert "original" in b({**livre, "lote_origem_id": 7}, False, False, False)
+    assert "saída" in b({**livre, "desfecho": "Recompra"}, False, False, False)
+    assert "saída" in b(livre, True, False, False) and "saída" in b(livre, False, True, False)
+    assert "estratégia" in b({**livre, "estrategia_id": 3}, False, False, False)
+    assert "estratégia" in b(livre, False, False, True)
