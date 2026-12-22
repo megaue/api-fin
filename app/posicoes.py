@@ -16,6 +16,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .encerramento import EncerramentoIn, encerrar
+from .nota_importacao import ImportarIn, NotaIn, importar, previa, historico as historico_notas
 from .opcoes import (EstrategiaOpcaoIn, OperacaoOpcaoIn, VincularIn, criar_estrategia, criar_operacao,
                      lancamentos_elegiveis, validar_estrategia, validar_vinculo, vincular_estrategia)
 from .painel import SQL_PRECOS, _q, autenticar_painel, preco_atual, subjacente
@@ -121,25 +122,30 @@ def _hash(d: dict) -> str:
 
 def _inserir(request: Request, tabela: str, cols: list[str], d: dict, chave: str | None, antes=None) -> dict:
     """INSERT idempotente: mesma chave+conteúdo devolve o lançamento existente; conteúdo diferente → 409."""
-    h = _hash(d)
     with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        if chave:
-            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"{tabela}:{chave}",))
-            cur.execute(f"SELECT * FROM cotacoes.{tabela} WHERE idempotency_key = %s", (chave,))
-            previo = cur.fetchone()
-            if previo:
-                if previo["hash_conteudo"] != h:
-                    raise HTTPException(409, "Idempotency-Key já utilizada com conteúdo diferente")
-                return previo
-        if antes:
-            antes(cur)
-        todas = [*cols, "idempotency_key", "hash_conteudo"]
-        try:
-            cur.execute(f"INSERT INTO cotacoes.{tabela} ({', '.join(todas)}) VALUES ({', '.join(['%s'] * len(todas))}) "
-                        "RETURNING *", [*(d[c] for c in cols), chave, h])
-        except pgerr.UniqueViolation:
-            raise HTTPException(409, "lançamento já existente")
-        return cur.fetchone()
+        return _inserir_cur(cur, tabela, cols, d, chave, antes)
+
+
+def _inserir_cur(cur, tabela: str, cols: list[str], d: dict, chave: str | None, antes=None) -> dict:
+    """Mesma regra de `_inserir`, na transação de quem chama."""
+    h = _hash(d)
+    if chave:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"{tabela}:{chave}",))
+        cur.execute(f"SELECT * FROM cotacoes.{tabela} WHERE idempotency_key = %s", (chave,))
+        previo = cur.fetchone()
+        if previo:
+            if previo["hash_conteudo"] != h:
+                raise HTTPException(409, "Idempotency-Key já utilizada com conteúdo diferente")
+            return previo
+    if antes:
+        antes(cur)
+    todas = [*cols, "idempotency_key", "hash_conteudo"]
+    try:
+        cur.execute(f"INSERT INTO cotacoes.{tabela} ({', '.join(todas)}) VALUES ({', '.join(['%s'] * len(todas))}) "
+                    "RETURNING *", [*(d[c] for c in cols), chave, h])
+    except pgerr.UniqueViolation:
+        raise HTTPException(409, "lançamento já existente")
+    return cur.fetchone()
 
 
 def _garantir_ativo_objeto(cur, codigo: str):
@@ -180,6 +186,12 @@ _ACAO_COLS = ["data", "ativo", "tipo", "quantidade", "preco", "taxas", "observac
 
 @router.post("/lancamentos/acoes", status_code=201)
 def lancar_acao(req: AcaoIn, request: Request, idempotency_key: Chave = None):
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return inserir_acao(cur, req, idempotency_key)
+
+
+def inserir_acao(cur, req: AcaoIn, chave: str | None = None) -> dict:
+    """Grava o lançamento de ação na transação de quem chama, conferindo a posição."""
     # campos de IR só entram (no INSERT e no hash de idempotência) quando diferentes do padrão,
     # para que reenvios antigos com a mesma Idempotency-Key continuem batendo
     d = req.model_dump()
@@ -194,7 +206,7 @@ def lancar_acao(req: AcaoIn, request: Request, idempotency_key: Chave = None):
             posicao_acoes([*cur.fetchall(), {**d, "regime": req.regime, "id": 10**18, "cancelado_em": None}])
         except ValueError as e:
             raise HTTPException(422, str(e))
-    return _inserir(request, "acao_lancamento", cols, d, idempotency_key, antes)
+    return _inserir_cur(cur, "acao_lancamento", cols, d, chave, antes)
 
 
 class ProventoIn(BaseModel):
@@ -248,12 +260,17 @@ class RfIn(BaseModel):
 
 @router.post("/lancamentos/rf", status_code=201)
 def lancar_rf(req: RfIn, request: Request, idempotency_key: Chave = None):
+    with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return inserir_rf(cur, req, idempotency_key)
+
+
+def inserir_rf(cur, req: RfIn, chave: str | None = None) -> dict:
     def antes(cur):
         cur.execute("SELECT 1 FROM cotacoes.rf_titulo WHERE id = %s AND ativo", (req.titulo_id,))
         if cur.fetchone() is None:
             raise HTTPException(422, "título inexistente ou inativo")
-    return _inserir(request, "rf_lancamento", ["titulo_id", "data", "tipo", "valor_bruto", "ir_iof", "observacao"],
-                    req.model_dump(), idempotency_key, antes)
+    return _inserir_cur(cur, "rf_lancamento", ["titulo_id", "data", "tipo", "valor_bruto", "ir_iof", "observacao"],
+                        req.model_dump(), chave, antes)
 
 
 # ---------- opções (operações simples: entrada e saída) ----------
@@ -309,6 +326,30 @@ def listar_opcoes(request: Request, limit: Annotated[int, Query(ge=1, le=500)] =
         cur.execute("SELECT * FROM cotacoes.vw_operacao_opcao ORDER BY (desfecho IS NULL) DESC, "
                     "data_abertura DESC, id DESC LIMIT %s", (limit,))
         return {"itens": cur.fetchall()}
+
+
+# ---------- nota de negociação em PDF ----------
+@router.get("/lancamentos/notas")
+def listar_notas(request: Request, mes: Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")] = None,
+                 limit: Annotated[int, Query(ge=1, le=2000)] = 1000):
+    """Histórico das notas importadas, com o que cada uma gravou."""
+    with request.app.state.pool.connection() as conn:
+        return historico_notas(conn, limit, mes)
+
+
+@router.post("/lancamentos/notas/previa")
+def previa_nota(req: NotaIn, request: Request):
+    """Lê o PDF e cruza cada operação com o que já está lançado. Não grava nada."""
+    with request.app.state.pool.connection() as conn:
+        return previa(conn, req)
+
+
+@router.post("/lancamentos/notas", status_code=201)
+def importar_nota(req: ImportarIn, request: Request):
+    """Grava as operações confirmadas na grade; tudo ou nada. Nota já importada = 409."""
+    with request.app.state.write_pool.connection() as conn:
+        with conn.transaction():
+            return importar(conn, req)
 
 
 _RE_OPCAO = re.compile(r"^[A-Z]{4}[A-X]\d{1,4}[A-Z0-9]*$")
@@ -493,11 +534,12 @@ class CancelarIn(BaseModel):
     motivo: str = Field(min_length=3, max_length=500)
 
 
-_TABELAS = {"acoes": "acao_lancamento", "proventos": "provento", "rf": "rf_lancamento"}
+_TABELAS = {"acoes": "acao_lancamento", "proventos": "provento", "rf": "rf_lancamento",
+            "futuros": "futuro_operacao"}
 
 
 @router.post("/lancamentos/{tipo}/{id_}/cancelar")
-def cancelar(tipo: Literal["acoes", "proventos", "rf"], id_: int, req: CancelarIn, request: Request):
+def cancelar(tipo: Literal["acoes", "proventos", "rf", "futuros"], id_: int, req: CancelarIn, request: Request):
     t = _TABELAS[tipo]
     with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT * FROM cotacoes.{t} WHERE id = %s FOR UPDATE", (id_,))
@@ -531,7 +573,7 @@ def bloqueio_exclusao_opcao(op: dict, tem_partes: bool, tem_encerramento: bool, 
 
 
 @router.delete("/lancamentos/{tipo}/{id_}")
-def excluir(tipo: Literal["acoes", "proventos", "rf", "opcoes"], id_: int, request: Request):
+def excluir(tipo: Literal["acoes", "proventos", "rf", "futuros", "opcoes"], id_: int, request: Request):
     """Exclusão definitiva (pedido do usuário). Bloqueada quando deixaria dados inconsistentes."""
     t = "operacao_opcao" if tipo == "opcoes" else _TABELAS[tipo]
     with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -567,7 +609,7 @@ def excluir(tipo: Literal["acoes", "proventos", "rf", "opcoes"], id_: int, reque
 
 # ---------- leitura ----------
 @router.get("/lancamentos/{tipo}")
-def listar(tipo: Literal["acoes", "proventos", "rf"], request: Request, cancelados: bool = False,
+def listar(tipo: Literal["acoes", "proventos", "rf", "futuros"], request: Request, cancelados: bool = False,
            limit: Annotated[int, Query(ge=1, le=1000)] = 200):
     t = _TABELAS[tipo]
     cond = "" if cancelados else "WHERE cancelado_em IS NULL"

@@ -61,29 +61,32 @@ _COLS_OP = ("lado, data_abertura, data_desfecho, serie, tipo, regime, desfecho, 
 _COLS_INS = _COLS_OP + ", ativo_objeto, ativo_objeto_origem"
 
 
+def inserir_operacao(cur, req: OperacaoOpcaoIn) -> int:
+    """Grava a operação na transação de quem chama. Levanta UniqueViolation se o lote já existir."""
+    valores = [getattr(req, c.strip()) for c in _COLS_OP.split(",")]
+    objeto, origem = req.ativo_objeto, "informado" if req.ativo_objeto else None
+    if objeto is None:  # padrão por raiz (PETR -> PETR4), se cadastrado
+        cur.execute("SELECT ativo_objeto FROM cotacoes.raiz_ativo WHERE raiz = %s", (req.serie[:4],))
+        r = cur.fetchone()
+        objeto, origem = (r["ativo_objeto"], "padrao") if r else (None, None)
+    if objeto is not None:
+        cur.execute("SELECT 1 FROM cotacoes.ativo WHERE codigo = %s AND strike IS NULL", (objeto,))
+        if cur.fetchone() is None:
+            if origem == "informado":
+                raise HTTPException(422, f"ativo_objeto '{objeto}' não cadastrado em cotacoes.ativo como ativo-objeto")
+            objeto, origem = None, None  # padrão ainda sem cadastro: segue sem vínculo
+    valores += [objeto, origem]
+    marcas = ", ".join(["%s"] * len(valores))
+    cur.execute(f"INSERT INTO cotacoes.operacao_opcao ({_COLS_INS}) VALUES ({marcas}) RETURNING id", valores)
+    return cur.fetchone()["id"]
+
+
 @router.post("/operacoes", status_code=201,
              responses={409: {"description": "Operação já cadastrada (lado, data_abertura, serie, tipo, regime, quantidade)"}})
 def criar_operacao(req: OperacaoOpcaoIn, request: Request):
-    valores = [getattr(req, c.strip()) for c in _COLS_OP.split(",")]
     try:
         with request.app.state.write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            objeto, origem = req.ativo_objeto, "informado" if req.ativo_objeto else None
-            if objeto is None:  # padrão por raiz (PETR -> PETR4), se cadastrado
-                cur.execute("SELECT ativo_objeto FROM cotacoes.raiz_ativo WHERE raiz = %s", (req.serie[:4],))
-                r = cur.fetchone()
-                objeto, origem = (r["ativo_objeto"], "padrao") if r else (None, None)
-            if objeto is not None:
-                cur.execute("SELECT 1 FROM cotacoes.ativo WHERE codigo = %s AND strike IS NULL",
-                            (objeto,))
-                if cur.fetchone() is None:
-                    if origem == "informado":
-                        raise HTTPException(422, f"ativo_objeto '{objeto}' não cadastrado em cotacoes.ativo como ativo-objeto")
-                    objeto, origem = None, None  # padrão ainda sem cadastro: segue sem vínculo
-            valores += [objeto, origem]
-            marcas = ", ".join(["%s"] * len(valores))
-            cur.execute(
-                f"INSERT INTO cotacoes.operacao_opcao ({_COLS_INS}) VALUES ({marcas}) RETURNING id", valores)
-            id_ = cur.fetchone()["id"]
+            id_ = inserir_operacao(cur, req)
     except pgerr.UniqueViolation:
         raise HTTPException(409, "operação já cadastrada para este lote")
     # a leitura vem da view (resultado calculado); pode usar o pool de leitura após o commit

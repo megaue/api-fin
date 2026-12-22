@@ -7,6 +7,8 @@ from app.main import app
 from app.painel import apurar_ir, marcar, preco_atual, resultados_acoes_ir
 from app.config import settings
 
+D = Decimal
+
 
 def op(d, regime, v):
     return {"data_desfecho": date.fromisoformat(d), "regime": regime, "resultado_tributavel": Decimal(v)}
@@ -203,3 +205,23 @@ def test_estrutura_encerrada_integralmente():
                   "resultado_tributavel": Decimal("10")}]}
     r = analisar_estrategia(_EST, ps, {}, lotes)
     assert r["encerrada_integralmente"] and r["realizado"]["resultado"] == Decimal("10.00")
+
+
+def test_movimentos_do_mes_juntam_opcoes_acoes_e_minicontratos():
+    from app.painel import movimentos
+    d10, d21 = date(2026, 12, 10), date(2026, 12, 21)
+    op = lambda id_, lote, q, **k: {"id": id_, "lote": lote, "serie": "ZZLEA1", "tipo": "CALL", "lado": "Venda", "strike": 1,
+                                    "regime": "Comum", "data_abertura": d10, "quantidade": D(q), "premio_unitario": D(2),
+                                    "desfecho": None, "data_desfecho": None, "preco_encerramento_unitario": None,
+                                    "resultado_tributavel": None, **k}
+    fim = {"desfecho": "Recompra", "data_desfecho": d21, "preco_encerramento_unitario": D(1), "resultado_tributavel": D(99)}
+    ac = lambda id_, tipo, q, p, **k: {"id": id_, "data": d21, "ativo": "ZZLE3", "tipo": tipo, "quantidade": D(q),
+                                       "preco": D(p), "taxas": D(0), **k}
+    dt = {"regime": "Day trade"}
+    ms = movimentos([op(1, 1, 300), op(2, 1, 100, **fim), op(3, 3, 50, **dt, **{**fim, "data_desfecho": d10})],
+                    [ac(1, "saldo_inicial", 100, 5), ac(2, "venda", 40, 7), ac(3, "compra", 10, 5, **dt), ac(4, "venda", 10, 6, **dt)],
+                    [{"data": d10, "contrato": "WINZ99", "regime": "Day trade", "quantidade": D(3), "preco_compra": D(100),
+                      "preco_venda": D(110), "resultado": D(5)}])
+    assert [(m["data"], m["papel"], m["evento"], m["quantidade"], m["resultado"]) for m in ms] == [
+        (d21, "ZZLEA1", "Recompra", 100, 99), (d21, "ZZLE3", "Day trade", 10, 10), (d21, "ZZLE3", "Venda", 40, 80),
+        (d10, "ZZLEA1", "Abertura", 400, None), (d10, "ZZLEA1", "Day trade", 50, 99), (d10, "WINZ99", "Day trade", 3, 5)]

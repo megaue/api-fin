@@ -13,12 +13,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from psycopg import errors as pgerr
 from psycopg.rows import dict_row
 
 from .config import settings
 
 _bearer = HTTPBearer(auto_error=False)
-ABAS_PAINEL = {"", "abertas", "ir", "historico", "posicoes", "exposicao", "lancamentos"}
+ABAS_PAINEL = {"", "abertas", "ir", "historico", "posicoes", "exposicao", "lancamentos", "notas",
+               "importar-nota"}  # endereço antigo de "notas"
 _HTML = Path(__file__).parent / "static" / "painel.html"
 
 ALIQUOTAS = {"swing": Decimal("0.15"), "day": Decimal("0.20")}
@@ -92,7 +94,7 @@ def resultados_acoes_ir(lancs: list[dict]) -> tuple[list[dict], list[dict]]:
                 continue
             exerc = bool(l.get("exercicio_opcao"))
             itens.append({"data": l["data"], "ativo": l["ativo"], "regime": "Comum", "quantidade": q,
-                          "valor_venda": q * pr, "exercicio_opcao": exerc,
+                          "valor_venda": q * pr, "exercicio_opcao": exerc, "ids": [l["id"]],
                           "resultado": Decimal(0) if exerc else (pr - p[1]) * q - tx})
             p[0] -= q
         else:
@@ -105,21 +107,24 @@ def resultados_acoes_ir(lancs: list[dict]) -> tuple[list[dict], list[dict]]:
                          "motivo": f"day trade com compra ({d['cq']}) e venda ({d['vq']}) de quantidades diferentes"})
             continue
         itens.append({"data": dia, "ativo": ativo, "regime": "Day trade", "quantidade": d["vq"],
-                      "valor_venda": d["vv"], "exercicio_opcao": False, "resultado": d["vv"] - d["cv"] - d["tx"]})
+                      "valor_venda": d["vv"], "exercicio_opcao": False, "ids": d["ids"],
+                      "preco_compra": d["cv"] / d["cq"], "preco_venda": d["vv"] / d["vq"], "resultado": d["vv"] - d["cv"] - d["tx"]})
     return itens, pend
 
 
-def apurar_ir(ops: list[dict], acoes: list[dict] = ()) -> list[dict]:
+def apurar_ir(ops: list[dict], acoes: list[dict] = (), futuros: list[dict] = ()) -> list[dict]:
     """Apuração mensal por categoria (comum/"swing" e day trade), com compensação de prejuízo.
 
     ops: opções, dicts com data_desfecho, regime, resultado_tributavel (já líquido de taxas).
     acoes: vendas de ações (saída de resultados_acoes_ir): data, regime, resultado, valor_venda.
-    IN RFB 1585/2015: ações e opções somam e compensam prejuízo entre si dentro da mesma categoria (art. 64);
+    futuros: day trade de minicontratos: data, regime, resultado (já líquido de taxas).
+    IN RFB 1585/2015: ações, opções e futuros somam e compensam prejuízo entre si dentro da mesma categoria (art. 64);
     day trade só com day trade (art. 65 §§ 10-11). Lucro líquido com ações comuns é isento no mês em que as vendas
     de ações não passam de R$ 20 mil (art. 59, I); prejuízo nesse mês continua compensável.
     Prejuízo é levado para os meses seguintes. Retorna uma linha por mês com o detalhe por categoria.
     """
-    zero = lambda: {"opcoes": Decimal(0), "acoes": Decimal(0), "vendas_acoes": Decimal(0)}
+    zero = lambda: {"opcoes": Decimal(0), "acoes": Decimal(0), "vendas_acoes": Decimal(0),
+                    "futuros": Decimal(0)}
     por: dict[tuple[str, str], dict] = defaultdict(zero)
     for o in ops:
         por[(o["data_desfecho"].strftime("%Y-%m"), _cat(o["regime"]))]["opcoes"] += Decimal(o["resultado_tributavel"])
@@ -127,6 +132,8 @@ def apurar_ir(ops: list[dict], acoes: list[dict] = ()) -> list[dict]:
         x = por[(a["data"].strftime("%Y-%m"), _cat(a["regime"]))]
         x["acoes"] += Decimal(a["resultado"])
         x["vendas_acoes"] += Decimal(a["valor_venda"])
+    for f in futuros:
+        por[(f["data"].strftime("%Y-%m"), _cat(f["regime"]))]["futuros"] += Decimal(f["resultado"])
     meses = sorted({m for m, _ in por})
     saldo = {c: Decimal(0) for c in CATEGORIAS}  # prejuízo acumulado a compensar (>= 0)
     saida = []
@@ -135,9 +142,9 @@ def apurar_ir(ops: list[dict], acoes: list[dict] = ()) -> list[dict]:
                  "imposto_devido": Decimal(0)}
         for cat in CATEGORIAS:
             x = por.get((mes, cat)) or zero()
-            r_op, r_ac = x["opcoes"].quantize(_D2), x["acoes"].quantize(_D2)
+            r_op, r_ac, r_fu = (x[k].quantize(_D2) for k in ("opcoes", "acoes", "futuros"))
             isento = r_ac if (cat == "swing" and r_ac > 0 and x["vendas_acoes"] <= LIMITE_ISENCAO_ACOES) else Decimal(0)
-            res = r_op + r_ac - isento
+            res = r_op + r_ac + r_fu - isento
             ant = saldo[cat]
             if res < 0:
                 usado, base, novo = Decimal(0), Decimal(0), ant - res
@@ -148,15 +155,50 @@ def apurar_ir(ops: list[dict], acoes: list[dict] = ()) -> list[dict]:
             saldo[cat] = novo
             linha["categorias"][cat] = {
                 "resultado": res, "resultado_opcoes": r_op, "resultado_acoes": r_ac, "acoes_isento": isento,
+                "resultado_futuros": r_fu,
                 "vendas_acoes": x["vendas_acoes"].quantize(_D2),
                 "prejuizo_anterior": ant.quantize(_D2), "prejuizo_compensado": usado.quantize(_D2),
                 "base_calculo": base.quantize(_D2), "aliquota": ALIQUOTAS[cat], "imposto": imp,
                 "prejuizo_a_compensar": novo.quantize(_D2)}
-            linha["resultado_mes"] += r_op + r_ac
+            linha["resultado_mes"] += r_op + r_ac + r_fu
             linha["resultado_opcoes_mes"] += r_op
             linha["imposto_devido"] += imp
         saida.append(linha)
     return saida
+
+
+DARF_MINIMA = Decimal("10")  # Lei 9.430/1996, art. 68: valor menor soma ao dos meses seguintes
+
+
+def apurar_darf(linhas: list[dict], irrf: list[dict], mes: str) -> dict:
+    """DARF de ``mes``: imposto apurado menos o IRRF das notas, mais o que ficou abaixo da DARF mínima.
+
+    linhas: saída de apurar_ir. irrf: data, regime e valor retido. IN RFB 1585/2015, arts. 63 § 8º e 65 §§ 8º-9º: o retido
+    abate o imposto do mês e a sobra vai para os meses seguintes do mesmo ano. Na virada do ano a sobra é zerada: é
+    compensada na declaração anual (comum) ou restituída (day trade).
+    """
+    por: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
+    for i in irrf:
+        por[(i["data"].strftime("%Y-%m"), _cat(i["regime"]))] += Decimal(i["valor"])
+    imposto = {l["mes"]: l["imposto_devido"] for l in linhas}
+    saldo = {c: Decimal(0) for c in CATEGORIAS}
+    acumulado, ano, d = Decimal(0), None, {}
+    for m in sorted({x for x in {*imposto, *(k[0] for k in por), mes} if x <= mes}):
+        if m[:4] != ano:
+            ano, saldo = m[:4], {c: Decimal(0) for c in CATEGORIAS}
+        resta, det = imposto.get(m, Decimal(0)), {}
+        for c in reversed(CATEGORIAS):  # day trade primeiro, como no demonstrativo da declaração anual
+            retido, anterior = por.get((m, c), Decimal(0)), saldo[c]
+            usado = min(anterior + retido, resta)
+            resta -= usado
+            saldo[c] = anterior + retido - usado
+            det[c] = {"retido": retido, "anterior": anterior, "abatido": usado, "a_compensar": saldo[c]}
+        total = acumulado + resta
+        d = {"irrf": det, "irrf_abatido": sum((x["abatido"] for x in det.values()), Decimal(0)), "imposto_liquido": resta,
+             "acumulado_anterior": acumulado, "valor": total if total >= DARF_MINIMA else Decimal(0),
+             "acumula": total if total < DARF_MINIMA else Decimal(0)}
+        acumulado = d["acumula"]
+    return d
 
 
 SQL_FECHADAS = """
@@ -183,10 +225,84 @@ def _acoes_ir(request: Request) -> tuple[list[dict], list[dict]]:
         return resultados_acoes_ir(cur.fetchall())
 
 
+SQL_OPCOES = """
+SELECT v.id, coalesce(o.lote_origem_id, v.id) AS lote, v.serie, v.tipo, v.lado, v.regime, v.data_abertura, v.quantidade,
+       v.premio_unitario, v.desfecho, v.data_desfecho, o.preco_encerramento_unitario, v.resultado_tributavel,
+       coalesce(v.strike, a.strike) AS strike
+FROM cotacoes.vw_operacao_opcao v JOIN cotacoes.operacao_opcao o ON o.id = v.id
+LEFT JOIN cotacoes.ativo a ON a.codigo = v.serie
+ORDER BY v.data_abertura, v.id
+"""
+
+
+def movimentos(opcoes: list[dict], lancs: list[dict], futuros: list[dict]) -> list[dict]:
+    """Tudo o que foi negociado, por data: entradas e saídas de opções, compras e vendas de ações e minicontratos.
+
+    Day trade ocupa uma linha só. Lote de opção encerrado em partes tem uma entrada, com a quantidade original.
+    Saldo inicial de ações não é negociação e fica fora. resultado é None nas entradas.
+    """
+    saida, entradas = [], {}
+
+    def mov(data, classe, papel, evento, regime, quantidade, preco, resultado=None, preco_saida=None, **extra):
+        saida.append({"data": data, "classe": classe, "papel": papel, "evento": evento, "regime": regime,
+                      "quantidade": quantidade, "preco": preco, "preco_saida": preco_saida, "resultado": resultado, **extra})
+
+    for o in opcoes:
+        dados = {"tipo": o["tipo"], "strike": o["strike"], "lado": o["lado"]}
+        dt = o["regime"] == "Day trade" and o["data_desfecho"] == o["data_abertura"]
+        if o["desfecho"] is not None:
+            mov(o["data_desfecho"], "opcao", o["serie"], "Day trade" if dt else o["desfecho"], o["regime"], o["quantidade"],
+                o["premio_unitario"], o["resultado_tributavel"], o["preco_encerramento_unitario"], **dados)
+        if dt:
+            continue
+        if o["lote"] in entradas:
+            entradas[o["lote"]]["quantidade"] += o["quantidade"]
+        else:
+            mov(o["data_abertura"], "opcao", o["serie"], "Abertura", o["regime"], o["quantidade"], o["premio_unitario"], **dados)
+            entradas[o["lote"]] = saida[-1]
+    vendas, _ = resultados_acoes_ir(lancs)
+    feitos = {i: v for v in vendas for i in v["ids"]}
+    for v in vendas:
+        if v["regime"] == "Day trade":
+            mov(v["data"], "acao", v["ativo"], "Day trade", v["regime"], v["quantidade"], v["preco_compra"], v["resultado"],
+                v["preco_venda"])
+    for l in lancs:
+        v = feitos.get(l["id"])
+        if l["tipo"] == "saldo_inicial" or l.get("cancelado_em") or (v and v["regime"] == "Day trade"):
+            continue
+        venda = l["tipo"] == "venda"
+        mov(l["data"], "acao", l["ativo"], "Venda" if venda else "Compra", l.get("regime", "Comum"), l["quantidade"], l["preco"],
+            v["resultado"] if v and not v["exercicio_opcao"] else None, exercicio_opcao=bool(l.get("exercicio_opcao")))
+    for f in futuros:
+        mov(f["data"], "futuro", f["contrato"], "Day trade", f["regime"], f["quantidade"], f["preco_compra"], f["resultado"],
+            f["preco_venda"])
+    return sorted(saida, key=lambda m: (m["data"], m["classe"], m["papel"]), reverse=True)
+
+
+def _futuros_ir(request: Request) -> list[dict]:
+    try:
+        with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT id, data, contrato, regime, quantidade, preco_compra, preco_venda, resultado_bruto, taxas, "
+                        "resultado_bruto - taxas AS resultado FROM cotacoes.futuro_operacao "
+                        "WHERE cancelado_em IS NULL ORDER BY data, id")
+            return cur.fetchall()
+    except pgerr.UndefinedTable:  # banco ainda sem a sql/016
+        return []
+
+
+def _irrf(request: Request) -> list[dict]:
+    from .nota_importacao import irrf_retido  # nota_importacao depende de módulos que importam este
+    try:
+        with request.app.state.pool.connection() as conn:
+            return irrf_retido(conn)
+    except (pgerr.UndefinedTable, pgerr.UndefinedColumn):  # banco ainda sem as migrações da nota
+        return []
+
+
 def _vazio(cat: str, saldo: dict | None) -> dict:
     p = saldo[cat]["prejuizo_a_compensar"] if saldo else Decimal(0)
     z = Decimal(0)
-    return {"resultado": z, "resultado_opcoes": z, "resultado_acoes": z, "acoes_isento": z, "vendas_acoes": z,
+    return {"resultado": z, "resultado_opcoes": z, "resultado_acoes": z, "resultado_futuros": z, "acoes_isento": z, "vendas_acoes": z,
             "prejuizo_anterior": p, "prejuizo_compensado": z, "base_calculo": z, "aliquota": ALIQUOTAS[cat],
             "imposto": z, "prejuizo_a_compensar": p}
 
@@ -197,9 +313,13 @@ def ir(request: Request, mes: Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-
     mes = mes or date.today().strftime("%Y-%m")
     com, sem = _fechadas(request)
     acoes, pend_acoes = _acoes_ir(request)
+    futuros = _futuros_ir(request)
     # meses sem operação no meio também precisam existir para o saldo de prejuízo, mas ele só muda com operação
     linhas = apurar_ir([o for o in com if o["data_desfecho"].strftime("%Y-%m") <= mes],
-                       [a for a in acoes if a["data"].strftime("%Y-%m") <= mes])
+                       [a for a in acoes if a["data"].strftime("%Y-%m") <= mes],
+                       [f for f in futuros if f["data"].strftime("%Y-%m") <= mes])
+    irrf = _irrf(request)
+    darf = apurar_darf(linhas, irrf, mes)
     atual = next((l for l in linhas if l["mes"] == mes), None)
     if atual is None:
         saldo = linhas[-1]["categorias"] if linhas else None
@@ -212,19 +332,23 @@ def ir(request: Request, mes: Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-
     ano, m = int(mes[:4]), int(mes[5:])
     vence = f"{ano + (m == 12)}-{(m % 12) + 1:02d}"
     return {**atual, "operacoes": ops_mes, "sem_resultado": pend, "vendas_acoes": acoes_mes,
-            "acoes_pendentes": pend_acoes_mes, "darf": {"codigo": 6015, "competencia": mes,
+            "futuros": [f for f in futuros if f["data"].strftime("%Y-%m") == mes],
+            "acoes_pendentes": pend_acoes_mes, "irrf": [i for i in irrf if i["data"].strftime("%Y-%m") == mes],
+            "darf": {**darf, "codigo": 6015, "competencia": mes,
             "vencimento": f"último dia útil de {vence}"},
-            "aviso": "Estimativa (IN RFB 1585/2015). Ações e opções somam e compensam prejuízo entre si: comum 15% "
-                     "(art. 64), day trade 20% só com day trade (art. 65). Lucro com ações comuns é isento se as vendas "
+            "aviso": "Estimativa (IN RFB 1585/2015). Ações, opções e minicontratos somam e compensam prejuízo "
+                     "entre si: comum 15% (art. 64), day trade 20% só com day trade (art. 65). Lucro com ações comuns é isento se as vendas "
                      "de ações no mês não passam de R$ 20 mil (art. 59); opções não têm isenção. Venda de ações por "
-                     "exercício conta no limite, mas o resultado fica na opção. IRRF (dedo-duro) não considerado."}
+                     "exercício conta no limite, mas o resultado fica na opção. IRRF: só o das notas importadas; a "
+                     "sobra vale até dezembro e depois vai para a declaração anual. DARF abaixo de R$ 10 soma ao mês seguinte."}
 
 
 @router.get("/historico")
 def historico(request: Request):
     com, _ = _fechadas(request)
     acoes, _ = _acoes_ir(request)
-    linhas = apurar_ir(com, acoes)
+    futuros = _futuros_ir(request)
+    linhas = apurar_ir(com, acoes, futuros)
     acum = Decimal(0)
     itens = []
     for l in linhas:  # resultado/acumulado/swing/day = só opções (gráficos); IR = apuração com ações
@@ -232,6 +356,7 @@ def historico(request: Request):
         itens.append({"mes": l["mes"], "resultado_mes": l["resultado_opcoes_mes"], "acumulado": acum.quantize(_D2),
                       "imposto_devido": l["imposto_devido"], "resultado_acoes": sum(
                           (l["categorias"][c]["resultado_acoes"] for c in CATEGORIAS), Decimal(0)),
+                      "resultado_futuros": sum((l["categorias"][c]["resultado_futuros"] for c in CATEGORIAS), Decimal(0)),
                       "swing": l["categorias"]["swing"]["resultado_opcoes"],
                       "day": l["categorias"]["day"]["resultado_opcoes"],
                       "operacoes": [o for o in com if o["data_desfecho"].strftime("%Y-%m") == l["mes"]]})
@@ -242,7 +367,11 @@ def historico(request: Request):
                        JOIN cotacoes.vw_estrategia_opcao s ON s.id = r.estrategia_id
                        ORDER BY r.data_ultimo_desfecho DESC NULLS LAST, r.estrategia_id DESC""")
         estrategias = cur.fetchall()
-    return {"meses": itens, "estrategias": estrategias}
+        cur.execute(SQL_OPCOES)
+        opcoes = cur.fetchall()
+        cur.execute("SELECT * FROM cotacoes.acao_lancamento WHERE cancelado_em IS NULL")
+        lancs = cur.fetchall()
+    return {"meses": itens, "estrategias": estrategias, "movimentos": movimentos(opcoes, lancs, futuros)}
 
 
 SQL_ABERTAS = """

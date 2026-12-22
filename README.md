@@ -32,9 +32,27 @@ Headers: `Authorization: Bearer <API_TOKEN>`, `Idempotency-Key`, `Content-Type: 
 
 - Guia de integração (endpoints, exemplos, erros): [docs/API.md](docs/API.md)
 
+## Notas de negociação (PDF)
+
+Menu "Notas" (`/painel/notas`), com Importar e Histórico (notas já importadas e o que cada uma gravou). Requer `sql/014`, `sql/015` e `sql/016`. Lê os leiautes da Clear para
+bolsa e futuros (várias notas por arquivo, com ou sem senha), cruza com o que já está lançado e grava só o que for
+confirmado na tela:
+
+- opções: abertura, fechamento ou day trade;
+- ações à vista, inclusive fracionário e day trade;
+- day trade de futuros (mini-índice etc.), na tabela `futuro_operacao`, que entra no IR;
+- LFTS11 e LFTB11 em Renda fixa: compra = aporte com taxas, venda = resgate sem taxas. Ganho e IR retido são informados
+  na tela, porque a nota não traz.
+
+FIIs são ignorados. Termo, exercício e futuro que não seja day trade aparecem na prévia, mas são lançados à mão. As taxas
+da nota são rateadas entre as operações; o IRRF não entra nas taxas: é
+rateado entre as operações (day trade pelo lucro, comum pelo valor vendido) e abate a DARF na aba Imposto de renda. O IRRF
+comum só conta se foi descontado do líquido da nota.
+
 ## Painel web
 
 `GET /painel` serve a tela (abas: operações abertas com resultado, IR estimado do mês com compensação de prejuízo,
-histórico mensal com gráfico). Os dados vêm de `/painel/api/{abertas,ir,historico}`, protegidos por Bearer com
+histórico das operações por mês). Os dados vêm de `/painel/api/{abertas,ir,historico}`, protegidos por Bearer com
 `PAINEL_TOKEN` (distinto de `API_TOKEN`; vazio = painel desativado). O IR é estimativa: swing 15%, day trade 20%,
-sem isenção dos R$ 20 mil, prejuízo compensa só na mesma categoria, DARF 6015, IRRF não considerado.
+lucro com ações comuns isento até R$ 20 mil em vendas no mês, prejuízo compensa só na mesma categoria, DARF 6015 com o
+IRRF das notas importadas abatido e mínimo de R$ 10.
