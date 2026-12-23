@@ -11,9 +11,9 @@ AGORA = datetime(2026, 12, 22, 20, 0, tzinfo=mr.TZ)  # terça-feira
 
 
 def ativo(codigo, ultimo=None, strike=None, venc=None, carteira=False, situacao=None, consultado=None,
-          coleta=False):
+          coleta=False, encerrada=False):
     return {"codigo": codigo, "em_carteira": carteira, "strike": strike, "vencimento": venc, "situacao": situacao,
-            "consultado_em": consultado, "ultimo_pregao": ultimo, "na_coleta": coleta}
+            "consultado_em": consultado, "ultimo_pregao": ultimo, "na_coleta": coleta, "so_encerrada": encerrada}
 
 
 def cliente(resposta):
@@ -49,6 +49,31 @@ def test_fila_ignora_vencida_em_dia_e_ja_consultada():
         ativo("DDDDA1", situacao="sem_negocio", consultado=ontem),
     ], AGORA)
     assert [a["codigo"] for a in fila] == ["CCCCA1"]
+
+
+def test_operacao_encerrada_completa_cadastro_sem_buscar_preco(monkeypatch):
+    # day trade: aberta e encerrada no mesmo dia, sem cadastro em cotacoes.ativo
+    ativos = [ativo("BOVAX161W4", encerrada=True)]
+    assert mr.montar_fila(ativos, AGORA) == []
+    assert mr._incompletos(ativos, AGORA.date()) == [{"codigo": "BOVAX161W4", "falta": ["strike", "vencimento"]}]
+
+    serie, gravadas, leituras = (date(2026, 12, 23), Decimal(161)), [], []
+    def ler(conectar):
+        leituras.append(1)
+        return ativos if len(leituras) == 1 else [ativo("BOVAX161W4", strike=serie[1], venc=date(2099, 12, 23), encerrada=True)]
+    def sem_rede(req):
+        raise AssertionError(f"não deveria consultar {req.url}")
+    monkeypatch.setattr(mr.settings, "mais_retorno_token", "teste")
+    monkeypatch.setattr(mr, "_ler_ativos", ler)
+    monkeypatch.setattr(mr, "procurar", lambda c, codigos, hoje: {k: serie for k in codigos})
+    monkeypatch.setattr(mr, "completar_cadastro", lambda cur, series: gravadas.append(series) or sorted(series))
+
+    class Conexao:
+        def cursor(self, **k):
+            return nullcontext()
+    r = mr.atualizar(lambda: nullcontext(Conexao()), transporte=httpx.MockTransport(sem_rede))
+    assert gravadas == [{"BOVAX161W4": serie}] and r["cadastro_completado"] == ["BOVAX161W4"]
+    assert r["erros"] == [] and r["atualizados"] == [] and r["cadastro_incompleto"] == []
 
 
 def test_pregao_esperado_pula_fim_de_semana():
