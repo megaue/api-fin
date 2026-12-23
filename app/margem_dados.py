@@ -32,6 +32,16 @@ def carregar_mt(cur, data_base: date) -> tuple[dict[str, Instrumento], dict]:
     return mt, {"MT": imp["sha256_conteudo"]}
 
 
+def ids_mt(cur, data_base: date, codigos: list[str]) -> dict[str, str]:
+    """código -> id_mt dos ``codigos`` que existem no MT da ``data_base`` (sem carregar o arquivo inteiro)."""
+    imp = _importacao(cur, "MT", data_base)
+    if imp is None:
+        return {}
+    cur.execute("SELECT codigo, id_mt FROM cotacoes.margem_instrumento WHERE importacao_id = %s AND codigo = ANY(%s)",
+                (imp["id"], codigos))
+    return {r["codigo"]: r["id_mt"] for r in cur.fetchall()}
+
+
 def carregar_limites(cur, data_base: date) -> tuple[dict[str, dict], dict]:
     """Limites mensais mais recentes com data-base ≤ ``data_base``."""
     cur.execute("SELECT id, data_base, sha256_conteudo FROM cotacoes.margem_importacao "

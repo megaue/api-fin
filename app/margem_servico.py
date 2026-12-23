@@ -45,6 +45,14 @@ def resolver_b3(app: str, equivalencias: list[dict], data: date) -> str:
     return ativas[0]["b3"]
 
 
+def resolver_b3_ou_app(app: str, equivalencias: list[dict], data: date) -> str:
+    """Como ``resolver_b3``, mas sem equivalência ativa usa o próprio código do app (ambígua continua erro)."""
+    if not any(e["app"] == app and e["valido_de"] <= data and (e["valido_ate"] is None or e["valido_ate"] >= data)
+               for e in equivalencias):
+        return app
+    return resolver_b3(app, equivalencias, data)
+
+
 def aplicar_alteracoes(opcoes: dict[str, int], alteracoes: list[dict]) -> dict[str, int]:
     """Cópia das opções (código do app -> quantidade líquida) com ``delta_qtd`` somado; zeradas saem."""
     novo = dict(opcoes)
@@ -56,12 +64,15 @@ def aplicar_alteracoes(opcoes: dict[str, int], alteracoes: list[dict]) -> dict[s
 
 def montar_posicoes(opcoes: dict[str, int], garantias: dict[str, int], estrategias: dict[str, int],
                     equivalencias: list[dict], data: date) -> list[Posicao]:
-    """Resolve códigos do app para B3. ``estrategias``: código do app -> id (perna fora de R)."""
+    """Resolve códigos do app para B3. ``estrategias``: código do app -> id (perna fora de R).
+
+    Sem equivalência ativa vale o próprio código do app; se ele não estiver no MT, ``calcular`` o lista em ausentes.
+    """
     out = []
     for cod, q in sorted(opcoes.items()):
-        out.append(Posicao(resolver_b3(cod, equivalencias, data), q, "opcao", estrategias.get(cod)))
+        out.append(Posicao(resolver_b3_ou_app(cod, equivalencias, data), q, "opcao", estrategias.get(cod)))
     for cod, q in sorted(garantias.items()):
-        out.append(Posicao(resolver_b3(cod, equivalencias, data), q, "garantia"))
+        out.append(Posicao(resolver_b3_ou_app(cod, equivalencias, data), q, "garantia"))
     return out
 
 
@@ -75,7 +86,8 @@ def _alertas(res: dict, aviso: Optional[dict]) -> list[dict]:
                   "mensagem": "Pernas de estratégias ficaram fora de R (sem compensação de travas)."})
     if res.get("ausentes_mt"):
         a.append({"codigo": "ausentes_no_mt", "ativos": sorted(e["codigo"] for e in res["ausentes_mt"]),
-                  "mensagem": "Fora do cálculo por não constarem no MT importado (arquivo desatualizado?): "
+                  "mensagem": "Fora do cálculo por não constarem no MT importado (arquivo desatualizado ou falta de "
+                              "equivalência?): "
                               + ", ".join(sorted(e["codigo"] for e in res["ausentes_mt"])) + "."})
     if not res["liquidez_modelada"]:
         a.append({"codigo": "liquidez_nao_modelada", "mensagem": "L = 0."})
