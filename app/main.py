@@ -10,6 +10,7 @@ from .margem_rotas import router as margem_router
 from .opcoes import router as opcoes_router
 from .painel import pagina as painel_pagina, router as painel_router
 from .posicoes import router as posicoes_router
+from .rotina_mt import iniciar as iniciar_mt
 from .rotina_precos import iniciar as iniciar_rotina_precos
 from .config import settings
 from .schemas import CotacaoRequest, CotacaoResponse
@@ -33,7 +34,9 @@ async def lifespan(app: FastAPI):
         open=True,
     )
     parar_rotina = iniciar_rotina_precos(app.state.write_pool.connection)
+    parar_mt = iniciar_mt(app.state.write_pool.connection)
     yield
+    parar_mt()
     parar_rotina()
     app.state.pool.close()
     app.state.write_pool.close()
@@ -52,7 +55,7 @@ if not _log_margem.handlers:
     _log_margem.addHandler(_h)
 _log_margem.setLevel(logging.INFO)
 _log_margem.propagate = False
-for _nome in ("mais_retorno", "rotina_precos"):
+for _nome in ("mais_retorno", "rotina_precos", "rotina_mt"):
     _log = logging.getLogger(_nome)
     if not _log.handlers:
         _log.addHandler(_h)
