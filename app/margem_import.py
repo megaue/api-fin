@@ -78,11 +78,12 @@ def ler_mt_zip(conteudo: bytes) -> dict:
     except ValueError as e:
         raise MargemError("data-base inválida no cabeçalho do MT") from e
     ambiguos: set = set()
-    instr, n_instr, n_mtm = parse_mt(linhas, None, data_base.isoformat(), ambiguos)
+    juntados: set = set()
+    instr, n_instr, n_mtm = parse_mt(linhas, None, data_base.isoformat(), ambiguos, juntados)
     return {"fonte": "MT", "data_base": data_base, "versao_leiaute": linhas[0].split(";")[2],
             "sha256_conteudo": sha256(bruto), "sha256_arquivo": sha256(conteudo),
             "instrumentos": instr, "n_instrumentos": n_instr, "n_registros": n_mtm,
-            "n_ambiguos": len(ambiguos)}
+            "n_ambiguos": len(ambiguos), "n_juntados": len(juntados)}
 
 
 def _textos_compartilhados(z: zipfile.ZipFile) -> list[str]:

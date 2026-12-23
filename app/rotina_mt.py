@@ -120,11 +120,7 @@ def executar(conectar, dia, inicio):
                         "AND iniciado_em=%s FOR UPDATE", (ROTINA, dia, inicio))
             if not cur.fetchone():
                 return
-            ident, nova = dados.importar(
-                cur, "MT", arq["data_base"], arq["versao_leiaute"], arq["sha256_conteudo"],
-                arq["sha256_arquivo"], arq["n_instrumentos"], arq["n_registros"])
-            if nova:
-                dados.gravar_instrumentos(cur, ident, arq["instrumentos"])
+            ident, nova, _ = dados.gravar_mt(cur, arq)
             finalizar(cur, dia, inicio, {"ok": True, "data_base": arq["data_base"].isoformat(),
                                          "id": ident, "nova": nova})
         log.info("MT dia=%s base=%s id=%s nova=%s", dia, arq["data_base"], ident, nova)

@@ -44,6 +44,7 @@ def test_importacao(monkeypatch, nova):
     baixar_zip = MagicMock(return_value=arq)
     monkeypatch.setattr(mt, "baixar", baixar_zip)
     monkeypatch.setattr(margem_dados, "importar", MagicMock(return_value=(1, nova)))
+    monkeypatch.setattr(margem_dados, "codigos_gravados", lambda cur, imp_id: {"PETR4"})
     gravar = MagicMock()
     monkeypatch.setattr(margem_dados, "gravar_instrumentos", gravar)
     remover = MagicMock()

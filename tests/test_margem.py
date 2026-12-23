@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal as D
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -140,3 +141,49 @@ def test_ler_mt_zip_vazio_e_sem_mt():
         ler_mt_zip(_zip({}))
     with pytest.raises(MargemError, match="ausente no zip"):
         ler_mt_zip(_zip({"outro.csv": "x"}))
+
+
+# ---------- código em mais de uma linha INSTRUMENT ----------
+_VAR = ["INSTRUMENT;V;8;BVMF;50,09;SUZB3", "MTM;2;40,07;62,61;;;"]
+_CRED = ["INSTRUMENT;C;8;BVMF;50,83;SUZB3", "MTM;2;;;40,66;40,660;"]
+_CRED2 = ["INSTRUMENT;C2;8;BVMF;51;SUZB3", "MTM;2;;;40,66;40,66;"]
+_DIVERGE = ["INSTRUMENT;D;8;BVMF;51;SUZB3", "MTM;2;;;1;1;"]
+
+
+def _ler(*blocos):
+    amb, jun = set(), set()
+    mt, _, _ = parse_mt([CAB] + [linha for b in blocos for linha in b], None, None, amb, jun)
+    return mt, amb, jun
+
+
+@pytest.mark.parametrize("blocos", [p for t in ([_VAR, _CRED], [_VAR, _CRED, _CRED2]) for p in permutations(t)])
+def test_linhas_que_se_completam_sao_juntadas(blocos):
+    mt, amb, jun = _ler(*blocos)
+    i = mt["SUZB3"]
+    assert (i.id, i.origem, i.preco) == ("V", "8", D("50.09"))
+    assert (i.compra, i.venda, i.cred_phi1, i.cred_phi2) == (D("40.07"), D("62.61"), D("40.66"), D("40.66"))
+    assert jun == {"SUZB3"} and not amb
+
+
+def test_so_credito_repetido_igual_fica_com_a_primeira_linha():
+    assert _ler(_CRED, _CRED2)[0]["SUZB3"].id == "C"
+    assert _ler(_CRED2, _CRED)[0]["SUZB3"].id == "C2"
+
+
+@pytest.mark.parametrize("blocos", [p for t in ([_CRED, _DIVERGE], [_VAR, _CRED, _DIVERGE])
+                                    for p in permutations(t)])
+def test_linhas_divergentes_continuam_descartadas(blocos):
+    mt, amb, jun = _ler(*blocos)
+    assert "SUZB3" not in mt and amb == {"SUZB3"} and not jun
+
+
+@pytest.mark.parametrize("blocos", list(permutations([_VAR, _CRED])))
+def test_caminho_estrito_rejeita_mesmo_as_que_se_completam(blocos):
+    with pytest.raises(MargemError, match="código ambíguo: SUZB3"):
+        parse_mt([CAB] + [linha for b in blocos for linha in b])
+
+
+def test_garantia_com_codigo_repetido_conta_em_G():
+    mt, _, _ = _ler(_CRED, _VAR)
+    r = calcular([Posicao("SUZB3", 100, "garantia")], mt, {"SUZB3": 1000}, ignorar_ausentes=True)
+    assert r["G"] == "4066.0000" and r["ausentes_mt"] == []
