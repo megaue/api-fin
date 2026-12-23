@@ -51,16 +51,16 @@ comum só conta se foi descontado do líquido da nota.
 
 ## Preços de fechamento e cadastro de opções
 
-`python -m app.mais_retorno` (ou `POST /painel/api/precos/atualizar`, com o `PAINEL_TOKEN`) roda em duas etapas:
+**Preços (Mais Retorno).** `python -m app.mais_retorno` (ou `POST /painel/api/precos/atualizar`, com o `PAINEL_TOKEN`) grava
+o fechamento em `cotacao_fechamento`. Só consulta opções sem preço na coleta intradiária; ações, opções já coletadas e
+séries só de operações encerradas ficam de fora. Começa pelas que não têm preço nenhum; as que só têm o fechamento gravado
+aqui seguem sendo atualizadas. Em cada grupo, primeiro o que está em carteira.
 
-1. B3: completa strike e vencimento que faltam em `ativo`, pelo arquivo diário público (COTAHIST). Só preenche o que está
-   vazio. O arquivo traz apenas séries negociadas no dia; a busca volta até 5 pregões.
-   Inclui as operações encerradas nos últimos 12 dias (day trade, por exemplo), só para o cadastro: o preço delas não é
-   buscado. Séries encerradas há mais tempo ficam de fora porque a B3 reutiliza os códigos.
-   A B3 ajusta o strike quando o ativo-objeto paga proventos; um strike já preenchido não acompanha esse ajuste.
-2. Mais Retorno: grava o fechamento em `cotacao_fechamento`. Só consulta opções sem preço na coleta
-   intradiária (ações e opções já coletadas ficam de fora). Começa pelas que não têm preço nenhum; as que só têm o
-   fechamento gravado aqui seguem sendo atualizadas. Em cada grupo, primeiro o que está em carteira.
+**Strike e vencimento (B3).** Quando falta algum em `ativo`, inclusive de operações já encerradas, o painel mostra o botão
+"Sem strike/vencimento", com o pregão do arquivo a baixar. A pessoa baixa o arquivo de cotações históricas (COTAHIST) no
+site da B3 e envia ali. **Não automatize esse download: a página da B3 veda coleta automatizada.** O envio só preenche o que
+está vazio e só aceita pregão a até 30 dias da operação, porque a B3 reutiliza os códigos. O arquivo do dia traz apenas as
+séries negociadas nele. A B3 ajusta o strike quando o ativo-objeto paga proventos; um strike já preenchido não acompanha.
 
 A API executa a rotina sozinha todo dia às 12:00 de São Paulo (`MAIS_RETORNO_HORARIO`), qualquer que seja o fuso do
 servidor. Se estiver fora do ar nesse horário, executa ao voltar, no mesmo dia. `rotina_execucao` garante uma execução por

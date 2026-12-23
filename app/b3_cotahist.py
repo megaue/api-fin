@@ -1,62 +1,73 @@
-"""Strike e vencimento das opções pelo arquivo diário de cotações da B3 (COTAHIST), público e sem token.
+"""Strike e vencimento das opções a partir do arquivo de cotações da B3 (COTAHIST) enviado pelo painel.
 
-O arquivo do dia só traz as séries negociadas naquele pregão; por isso a busca volta alguns pregões até achar todas.
+O download é feito pela pessoa, no navegador: a página da B3 veda coleta automatizada. Não baixar o arquivo por código.
 """
 import io
 import zipfile
-from datetime import date, datetime, timedelta
+from collections.abc import Iterable
+from datetime import date, datetime
 from decimal import Decimal
 
-import httpx
+from .mais_retorno import incompletos, ler_ativos, pregao_esperado
 
-URL = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_D{:%d%m%Y}.ZIP"
-MAX_PREGOES = 5
-MAX_DIAS = 12             # limite de dias corridos ao voltar por fins de semana e feriados
-_OPCOES = {"070", "080"}  # tipo de mercado: opções de compra e de venda
+MAX_UPLOAD = 120 * 1024 * 1024
+MAX_DIAS = 30             # a B3 reutiliza o código em outros anos: o pregão tem de ser próximo da operação
+_OPCOES = {b"070", b"080"}  # tipo de mercado: opções de compra e de venda
 
 
 class B3Error(Exception):
     pass
 
 
-def ler_series(texto: str) -> dict[str, tuple[date, Decimal]]:
-    """{código: (vencimento, strike)} das opções do arquivo (registro 01 do leiaute SeriesHistoricas)."""
-    series = {}
-    for l in texto.splitlines():
-        if l[:2] == "01" and l[24:27] in _OPCOES:
-            series[l[12:24].strip()] = (datetime.strptime(l[202:210], "%Y%m%d").date(), Decimal(l[188:201]) / 100)
-    return series
+def _data(b: bytes) -> date:
+    return datetime.strptime(b.decode("ascii"), "%Y%m%d").date()
 
 
-def baixar(cliente: httpx.Client, pregao: date) -> dict[str, tuple[date, Decimal]] | None:
-    """Séries do pregão; None se não há arquivo (feriado ou ainda não publicado)."""
+def ler_series(linhas: Iterable[bytes], referencias: dict[str, date]) -> tuple[date, dict[str, tuple[date, Decimal]]]:
+    """(último pregão do arquivo, {código: (vencimento, strike)}) das séries pedidas.
+
+    `referencias` traz a data da operação de cada código; em arquivo de mês ou ano, vale o pregão mais próximo dela.
+    Lê linha a linha: o arquivo anual não cabe folgado na memória (registro 01 do leiaute SeriesHistoricas).
+    """
+    ultimo, achados = b"", {}
+    for n, l in enumerate(linhas):
+        if n == 0 and not l.startswith(b"00COTAHIST"):
+            raise B3Error("este não é o arquivo de cotações históricas da B3 (COTAHIST)")
+        if l[:2] != b"01":
+            continue
+        ultimo = max(ultimo, l[2:10])
+        if l[24:27] not in _OPCOES or (codigo := l[12:24].decode("latin-1").strip()) not in referencias:
+            continue
+        try:
+            pregao, vencimento, strike = _data(l[2:10]), _data(l[202:210]), Decimal(l[188:201].decode("ascii")) / 100
+        except (ValueError, ArithmeticError) as e:
+            raise B3Error("arquivo da B3 em formato inesperado") from e
+        distancia = abs((pregao - referencias[codigo]).days)
+        if distancia > MAX_DIAS or vencimento < referencias[codigo] or strike <= 0:
+            continue
+        if codigo not in achados or distancia < achados[codigo][0]:
+            achados[codigo] = (distancia, vencimento, strike)
+    if not ultimo:
+        raise B3Error("o arquivo não traz cotações")
     try:
-        r = cliente.get(URL.format(pregao))
-    except httpx.HTTPError as e:
-        raise B3Error(f"sem resposta da B3 ({type(e).__name__})") from e
-    if r.status_code == 404:
-        return None
-    if r.status_code != 200:
-        raise B3Error(f"a B3 respondeu HTTP {r.status_code}")
-    try:
-        with zipfile.ZipFile(io.BytesIO(r.content)) as z:
-            return ler_series(z.read(z.namelist()[0]).decode("latin-1"))
-    except (zipfile.BadZipFile, IndexError, ValueError, ArithmeticError) as e:
+        return _data(ultimo), {c: (v, s) for c, (_, v, s) in achados.items()}
+    except ValueError as e:
         raise B3Error("arquivo da B3 em formato inesperado") from e
 
 
-def procurar(cliente: httpx.Client, codigos: set[str], hoje: date) -> dict[str, tuple[date, Decimal]]:
-    """Vencimento e strike dos códigos, do pregão mais novo para o mais antigo."""
-    achados, lidos = {}, 0
-    for n in range(MAX_DIAS):
-        dia = hoje - timedelta(days=n)
-        if lidos == MAX_PREGOES or len(achados) == len(codigos):
-            break
-        if dia.weekday() >= 5 or (series := baixar(cliente, dia)) is None:
-            continue
-        lidos += 1
-        achados |= {c: series[c] for c in codigos - achados.keys() if c in series}
-    return achados
+def ler_arquivo(bruto: bytes, referencias: dict[str, date]) -> tuple[date, dict[str, tuple[date, Decimal]]]:
+    """Aceita o ZIP como a B3 entrega ou o TXT de dentro dele."""
+    if not bruto.startswith(b"PK"):
+        return ler_series(io.BytesIO(bruto), referencias)
+    try:
+        with zipfile.ZipFile(io.BytesIO(bruto)) as z:
+            nomes = [n for n in z.namelist() if n.upper().endswith(".TXT")]
+            if len(nomes) != 1:
+                raise B3Error("este não é o arquivo de cotações históricas da B3 (COTAHIST)")
+            with z.open(nomes[0]) as f:
+                return ler_series(f, referencias)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError) as e:
+        raise B3Error("não foi possível abrir o ZIP") from e
 
 
 def completar_cadastro(cur, series: dict[str, tuple[date, Decimal]]) -> list[str]:
@@ -72,3 +83,19 @@ def completar_cadastro(cur, series: dict[str, tuple[date, Decimal]]) -> list[str
         if cur.fetchone():
             feitos.append(codigo)
     return feitos
+
+
+def pendentes(conectar, hoje: date) -> list[dict]:
+    """Opções sem strike ou vencimento e o pregão do arquivo que as resolve: o da operação, se já encerrada."""
+    return [{"codigo": a["codigo"], "falta": a["falta"],
+             "pregao": a["negociada_em"] if a["so_encerrada"] else pregao_esperado(hoje)}
+            for a in incompletos(ler_ativos(conectar), hoje)]
+
+
+def importar(conectar, bruto: bytes, hoje: date) -> dict:
+    faltam = pendentes(conectar, hoje)
+    pregao, series = ler_arquivo(bruto, {p["codigo"]: p["pregao"] for p in faltam})
+    with conectar() as conn, conn.cursor() as cur:
+        feitos = completar_cadastro(cur, series)
+    return {"pregao": pregao, "completados": [{"codigo": c, "vencimento": series[c][0], "strike": series[c][1]} for c in feitos],
+            "pendentes": pendentes(conectar, hoje)}

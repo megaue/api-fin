@@ -65,7 +65,7 @@ th,td{padding:8px 9px}.mbox{padding:12px}
 <div id="login" hidden><h1>Painel de opções</h1><p>Informe o token de acesso.</p>
 <input id="tk" type="password" autocomplete="off" style="width:100%;box-sizing:border-box"><p><button class="go" title="Entrar" aria-label="Entrar" id="entrar">🔓</button></p><p id="erro"></p></div>
 <div id="app" hidden>
-<h1>Painel de opções <span style="float:right"><span id="mtst" class="mut" style="font-size:12px;font-weight:400"></span> <input type="file" id="mtarq" accept=".zip,application/zip" hidden><button class="go" title="Enviar arquivo MT da B3 (MT{AAMMDD}.zip). Substitui o MT atual." aria-label="Enviar arquivo MT" id="mtup">📤 Arquivo MT</button> <button class="go" title="Atualizar esta tela" aria-label="Atualizar" id="atualizar">🔄 Atualizar</button> <button class="go" title="Sair" aria-label="Sair" id="sair">🚪</button></span></h1>
+<h1>Painel de opções <span style="float:right"><span id="mtst" class="mut" style="font-size:12px;font-weight:400"></span> <input type="file" id="mtarq" accept=".zip,application/zip" hidden><button class="go" title="Enviar arquivo MT da B3 (MT{AAMMDD}.zip). Substitui o MT atual." aria-label="Enviar arquivo MT" id="mtup">📤 Arquivo MT</button> <button class="go" title="Opções sem strike ou vencimento" id="cadop" hidden></button> <button class="go" title="Atualizar esta tela" aria-label="Atualizar" id="atualizar">🔄 Atualizar</button> <button class="go" title="Sair" aria-label="Sair" id="sair">🚪</button></span></h1>
 <button id="burger" aria-label="Menu" aria-expanded="false"><i>☰</i><span id="atual">Dashboard</span></button>
 <nav id="menu"><button data-a="dash" class="on" title="Dashboard"><i>📊</i><span>Dashboard</span></button><button data-a="abertas" title="Operações abertas"><i>📂</i><span>Operações abertas</span></button><button data-a="ir" title="Imposto de renda"><i>🧾</i><span>Imposto de renda</span></button><button data-a="hist" title="Histórico"><i>🕘</i><span>Histórico</span></button><button data-a="pos" title="Posições"><i>💼</i><span>Posições</span></button><button data-a="expo" title="Exposição"><i>⚖️</i><span>Exposição</span></button><button data-a="lanc" title="Lançamentos"><i>✏️</i><span>Lançamentos</span></button><button data-a="nota" title="Notas"><i>📄</i><span>Notas</span></button></nav>
 <section id="dash"></section><section id="abertas" hidden></section><section id="ir" hidden></section><section id="hist" hidden></section><section id="pos" hidden></section><section id="expo" hidden></section><section id="lanc" hidden></section><section id="nota" hidden></section></div>
@@ -114,9 +114,27 @@ $('#mtarq').onchange=async()=>{const f=$('#mtarq').files[0];$('#mtarq').value=''
   await aba(abaAtiva);
  }catch(e){st.className='neg';st.textContent='Falha no MT: '+(e.name==='AbortError'?'o servidor não respondeu em 3 minutos':e.message);}
  finally{clearTimeout(lim);b.disabled=false;b.textContent='📤 Arquivo MT';}};
+let cadOp=[];
+async function verCadOp(){try{cadOp=(await api('cadastro-opcoes')).itens;}catch(e){cadOp=[];}
+ const b=$('#cadop');b.hidden=!cadOp.length;b.textContent='⚠️ Sem strike/vencimento ('+cadOp.length+')';}
+const linhasCadOp=l=>`<table><tr><th>Série</th><th>Falta</th><th>Pregão do arquivo</th></tr>${l.map(x=>`<tr><td>${esc(x.codigo)}</td><td>${esc(x.falta.join(' e '))}</td><td>${dbr(x.pregao)}</td></tr>`).join('')}</table>`;
+$('#cadop').onclick=()=>{fecharModal();const d=document.createElement('div');d.id='modal';d.className='moverlay';
+ d.innerHTML=`<div class="mbox"><div class="mtop"><h3 style="margin:0">Completar strike e vencimento</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>
+ <p>Baixe o arquivo do pregão indicado nas <a style="color:var(--acc)" target="_blank" rel="noopener noreferrer" href="https://www.b3.com.br/pt_br/market-data-e-indices/servicos-de-dados/market-data/historico/mercado-a-vista/cotacoes-historicas/">cotações históricas da B3</a> e envie aqui. O arquivo do mês ou do ano também serve.</p>
+ <div class="scroll" id="cadlst">${linhasCadOp(cadOp)}</div><input type="file" id="cadarq" accept=".zip,.txt" aria-label="Arquivo da B3"> <button class="go" id="cadenv">📤 Enviar</button><p id="cadres"></p></div>`;
+ document.body.appendChild(d);$('#mfechar').onclick=fecharModal;d.onclick=e=>{if(e.target===d)fecharModal();};
+ $('#cadenv').onclick=async()=>{const f=$('#cadarq').files[0],b=$('#cadenv'),st=$('#cadres');if(!f){st.className='neg';st.textContent='Escolha o arquivo.';return;}
+  b.disabled=true;b.textContent='⏳ Lendo…';st.textContent='';
+  try{const r=await fetch('/painel/api/cadastro-opcoes/b3',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream'},body:f});
+   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof j.detail==='string'?j.detail:'erro '+r.status);
+   st.className=j.completados.length?'pos':'neg';
+   st.innerHTML=j.completados.length?j.completados.map(c=>`${esc(c.codigo)}: strike ${brl(c.strike)}, vencimento ${dbr(c.vencimento)}`).join('<br>'):'Nenhuma série da lista está no arquivo de '+dbr(j.pregao)+'.';
+   $('#cadlst').innerHTML=j.pendentes.length?linhasCadOp(j.pendentes):'';$('#cadarq').value='';await aba(abaAtiva,false);
+  }catch(e){st.className='neg';st.textContent=e.message;}
+  finally{b.disabled=false;b.textContent='📤 Enviar';}};};
 $('#atualizar').onclick=async()=>{const b=$('#atualizar');b.disabled=true;b.textContent='⏳ Atualizando…';
  try{await aba(abaAtiva);}finally{b.disabled=false;b.textContent='🔄 Atualizar';b.title='Atualizado às '+new Date().toLocaleTimeString('pt-BR');}};
-function aba(a,empurrar=true){abaAtiva=a;if(empurrar){const u='/painel'+(ROTAS[a]?'/'+ROTAS[a]:'');if(location.pathname!==u)history.pushState(null,'',u);}document.title='Painel · '+(document.querySelector('nav button[data-a="'+a+'"]')?.title||'');document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.a==a);if(b.dataset.a==a)$('#atual').textContent=b.title;});
+function aba(a,empurrar=true){abaAtiva=a;verCadOp();if(empurrar){const u='/painel'+(ROTAS[a]?'/'+ROTAS[a]:'');if(location.pathname!==u)history.pushState(null,'',u);}document.title='Painel · '+(document.querySelector('nav button[data-a="'+a+'"]')?.title||'');document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.a==a);if(b.dataset.a==a)$('#atual').textContent=b.title;});
  for(const s of['dash','abertas','ir','hist','pos','expo','lanc','nota'])$('#'+s).hidden=s!=a;return ({dash,abertas,ir,hist,pos,expo,lanc,nota})[a]().catch(e=>{$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>';});}
 const hora=v=>v?esc(String(v).replace('T',' ').slice(0,16)):'—';
 function estrategia(e){const dm=e.desmonte,re=e.realizado,N=v=>Number(v||0);
