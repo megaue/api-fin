@@ -1,7 +1,8 @@
-"""Atualização diária: strike e vencimento pela B3 e fechamento pela Mais Retorno, complementar à coleta intradiária.
+"""Fechamento diário pela API da Mais Retorno (developers.maisretorno.com), complementar à coleta intradiária.
 
-A Mais Retorno (developers.maisretorno.com) traz só o fechamento, com um pregão de atraso, e não publica strike nem vencimento de
-opções (ver b3_cotahist). Cada código custa um crédito do plano; por isso a fila só tem opções sem preço na coleta, começa pelas que não têm preço nenhum e tem limite por execução.
+A API traz só o fechamento, com um pregão de atraso, e não publica strike nem vencimento de opções (ver b3_cotahist).
+Cada código custa um crédito do plano; por isso a fila só tem opções sem preço na coleta, começa pelas que não têm preço
+nenhum e tem limite por execução.
 
 Uso: python -m app.mais_retorno [--limite N] [--simular]
 """
@@ -16,7 +17,6 @@ from zoneinfo import ZoneInfo
 import httpx
 from psycopg.rows import dict_row
 
-from .b3_cotahist import B3Error, completar_cadastro, procurar
 from .config import settings
 
 log = logging.getLogger("mais_retorno")
@@ -32,23 +32,19 @@ class MaisRetornoError(Exception):
 
 
 SQL_FILA = """
-WITH carteira AS (
-    SELECT serie AS codigo FROM cotacoes.operacao_opcao WHERE desfecho IS NULL
+WITH ops AS (
+    SELECT serie AS codigo, bool_or(desfecho IS NULL) AS aberta,
+           max(greatest(data_abertura, CASE WHEN desfecho IN ('Recompra', 'Venda') THEN data_desfecho END)) AS negociada_em
+    FROM cotacoes.operacao_opcao GROUP BY serie
 ), codigos AS (
-    SELECT codigo, bool_or(em_carteira) AS em_carteira, bool_or(encerrada) AND NOT bool_or(em_carteira) AS so_encerrada
-    FROM (
-        SELECT codigo, true AS em_carteira, false AS encerrada FROM carteira
-        UNION ALL SELECT codigo, false, false FROM cotacoes.ativo
-        -- só as recentes: a B3 reutiliza o código e uma série antiga receberia o vencimento de outro contrato
-        UNION ALL SELECT serie, false, true FROM cotacoes.operacao_opcao o
-        WHERE desfecho IS NOT NULL
-          AND (data_desfecho >= current_date - 12 OR EXISTS (SELECT 1 FROM cotacoes.ativo a WHERE a.codigo = o.serie))) t
-    GROUP BY codigo
+    SELECT codigo FROM ops UNION SELECT codigo FROM cotacoes.ativo
 )
-SELECT k.codigo, k.em_carteira, k.so_encerrada, a.strike, a.vencimento, q.situacao, q.consultado_em,
+SELECT k.codigo, coalesce(o.aberta, false) AS em_carteira, coalesce(NOT o.aberta, false) AS so_encerrada, o.negociada_em,
+       a.strike, a.vencimento, q.situacao, q.consultado_em,
        EXISTS (SELECT 1 FROM cotacoes.cotacao c WHERE c.ativo_id = a.id) AS na_coleta,
        (SELECT max(f.pregao) FROM cotacoes.cotacao_fechamento f WHERE f.codigo = k.codigo) AS ultimo_pregao
 FROM codigos k
+LEFT JOIN ops o ON o.codigo = k.codigo
 LEFT JOIN cotacoes.ativo a ON a.codigo = k.codigo
 LEFT JOIN cotacoes.cotacao_consulta q ON q.codigo = k.codigo
 """
@@ -72,8 +68,8 @@ def montar_fila(ativos: list[dict], agora: datetime) -> list[dict]:
     """Opções a consultar, em ordem: sem preço nenhum, cadastro incompleto e fechamento antigo; em cada grupo, a carteira antes.
 
     Só entram opções sem preço na coleta intradiária; as que só têm o fechamento daqui continuam entrando, para o preço
-    não ficar parado. Fora da fila: opção só de operação encerrada (interessa o cadastro, não o preço), opção vencida, preço já em dia e código já consultado hoje. O que a fonte não tem, ou não
-    negocia e está fora da carteira, espera alguns dias para não gastar crédito à toa.
+    não ficar parado. Fora da fila: série só de operação encerrada, opção vencida, preço já em dia e código já consultado
+    hoje. O que a fonte não tem, ou não negocia e está fora da carteira, espera alguns dias para não gastar crédito à toa.
     """
     hoje = agora.astimezone(TZ).date()
     esperado = pregao_esperado(hoje)
@@ -129,47 +125,37 @@ def gravar(cur, codigo: str, fechamentos: list[tuple[date, Decimal]] | None) -> 
     return situacao
 
 
-def _ler_ativos(conectar) -> list[dict]:
+def ler_ativos(conectar) -> list[dict]:
     with conectar() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(SQL_FILA)
         return cur.fetchall()
 
 
-def _incompletos(ativos: list[dict], hoje: date) -> list[dict]:
-    return [{"codigo": a["codigo"], "falta": f} for a in sorted(ativos, key=lambda a: a["codigo"])
-            if (a["vencimento"] is None or a["vencimento"] >= hoje) and (f := campos_faltantes(a))]
+def incompletos(ativos: list[dict], hoje: date) -> list[dict]:
+    """Opções sem strike ou vencimento; vencida só interessa se houve operação com ela."""
+    return [a | {"falta": f} for a in sorted(ativos, key=lambda a: a["codigo"])
+            if (a["so_encerrada"] or a["em_carteira"] or a["vencimento"] is None or a["vencimento"] >= hoje)
+            and (f := campos_faltantes(a))]
 
 
 def atualizar(conectar, limite: int | None = None, simular: bool = False, transporte=None) -> dict:
-    """Completa o cadastro das opções (B3) e busca o fechamento de até `limite` códigos da fila (Mais Retorno).
+    """Busca o fechamento de até `limite` códigos da fila.
 
     `conectar()` abre um contexto de conexão. Cada código é gravado na hora: uma falha no meio não perde o que já foi
-    pago em créditos. Falha na B3 não impede a atualização dos preços.
+    pago em créditos.
     """
     if not settings.mais_retorno_token:
         raise MaisRetornoError("defina MAIS_RETORNO_TOKEN")
     agora = datetime.now(TZ)
     hoje = agora.date()
     limite = settings.mais_retorno_limite if limite is None else limite
-    ativos = _ler_ativos(conectar)
-    res = {"cadastro_completado": [], "atualizados": [], "sem_negocio": [], "nao_encontrados": [], "erros": []}
-    if simular:
-        fila = montar_fila(ativos, agora)
-        return res | {"simulacao": [a["codigo"] for a in fila[:limite]], "restantes": len(fila[limite:]),
-                      "cadastro_incompleto": _incompletos(ativos, hoje)}
-
-    if faltam := {i["codigo"] for i in _incompletos(ativos, hoje)}:
-        try:
-            with httpx.Client(timeout=60, transport=transporte) as cliente:
-                series = procurar(cliente, faltam, hoje)
-            with conectar() as conn, conn.cursor() as cur:
-                res["cadastro_completado"] = completar_cadastro(cur, series)
-            ativos = _ler_ativos(conectar)  # série que se revelou vencida sai da fila
-        except B3Error as e:
-            log.warning("b3_cadastro_falhou motivo=%s", e)
-            res["erros"].append(str(e))
-
+    ativos = ler_ativos(conectar)
     fila = montar_fila(ativos, agora)
+    faltam = [{"codigo": a["codigo"], "falta": a["falta"]} for a in incompletos(ativos, hoje)]
+    res = {"atualizados": [], "sem_negocio": [], "nao_encontrados": [], "erros": [], "cadastro_incompleto": faltam}
+    if simular:
+        return res | {"simulacao": [a["codigo"] for a in fila[:limite]], "restantes": len(fila[limite:])}
+
     destino = {"ok": "atualizados", "sem_negocio": "sem_negocio", "nao_encontrado": "nao_encontrados"}
     feitos = 0
     with httpx.Client(base_url=settings.mais_retorno_url, headers={"X-Api-Key": settings.mais_retorno_token},
@@ -184,15 +170,15 @@ def atualizar(conectar, limite: int | None = None, simular: bool = False, transp
             with conectar() as conn, conn.cursor() as cur:
                 res[destino[gravar(cur, a["codigo"], fechamentos)]].append(a["codigo"])
             feitos += 1
-    return res | {"restantes": len(fila) - feitos, "cadastro_incompleto": _incompletos(ativos, hoje)}
+    return res | {"restantes": len(fila) - feitos}
 
 
 def main():
     import psycopg
 
-    p = argparse.ArgumentParser(description="Completa strike/vencimento (B3) e atualiza o fechamento (Mais Retorno)")
+    p = argparse.ArgumentParser(description="Atualiza o fechamento diário pela Mais Retorno")
     p.add_argument("--limite", type=int, help="máximo de códigos (1 crédito cada)")
-    p.add_argument("--simular", action="store_true", help="só mostra a fila; não consulta a B3 nem a API e não grava")
+    p.add_argument("--simular", action="store_true", help="só mostra a fila; não chama a API nem grava")
     a = p.parse_args()
     try:
         r = atualizar(lambda: psycopg.connect(settings.database_url, connect_timeout=10), a.limite, a.simular)

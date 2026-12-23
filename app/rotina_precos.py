@@ -1,4 +1,4 @@
-"""Agendador da atualização diária de preços e cadastro (mais_retorno.atualizar), dentro da própria API."""
+"""Agendador da atualização diária de preços (mais_retorno.atualizar), dentro da própria API."""
 import logging
 import threading
 from datetime import date, datetime
@@ -31,8 +31,7 @@ def executar(conectar, dia: date) -> None:
     with conectar() as conn, conn.cursor() as cur:
         cur.execute("UPDATE cotacoes.rotina_execucao SET terminado_em = now(), resultado = %s WHERE rotina = %s AND dia = %s",
                     (Jsonb(res), ROTINA, dia))
-    log.info("rotina_precos_terminada dia=%s atualizados=%d cadastros=%d erros=%s", dia, len(res.get("atualizados", [])),
-             len(res.get("cadastro_completado", [])), res["erros"])
+    log.info("rotina_precos_terminada dia=%s atualizados=%d erros=%s", dia, len(res.get("atualizados", [])), res["erros"])
 
 
 def verificar(conectar, agora: datetime, ultimo: date | None) -> date | None:

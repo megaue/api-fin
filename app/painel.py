@@ -5,7 +5,7 @@ Os valores de IR são ESTIMATIVA gerencial; não substituem apuração contábil
 """
 import hmac
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Annotated
@@ -15,9 +15,11 @@ from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import errors as pgerr
 from psycopg.rows import dict_row
+from starlette.concurrency import run_in_threadpool
 
+from . import b3_cotahist
 from .config import settings
-from .mais_retorno import MaisRetornoError, atualizar as atualizar_precos
+from .mais_retorno import TZ, MaisRetornoError, atualizar as atualizar_precos
 
 _bearer = HTTPBearer(auto_error=False)
 ABAS_PAINEL = {"", "abertas", "ir", "historico", "posicoes", "exposicao", "lancamentos", "notas",
@@ -594,9 +596,29 @@ def abertas(request: Request):
 
 @router.post("/precos/atualizar")
 def precos_atualizar(request: Request, limite: Annotated[int | None, Query(ge=1, le=200)] = None, simular: bool = False):
-    """Completa strike e vencimento pela B3 e busca o fechamento na Mais Retorno, só das opções sem preço
-    na coleta."""
+    """Busca o fechamento na Mais Retorno, só das opções sem preço na coleta."""
     try:
         return atualizar_precos(request.app.state.write_pool.connection, limite, simular)
     except MaisRetornoError as e:
-        raise HTTPException(503, str(e))
+        raise HTTPException(502, str(e))  # 503 desconecta a tela
+
+
+@router.get("/cadastro-opcoes")
+def cadastro_opcoes(request: Request):
+    """Opções sem strike ou vencimento e o pregão do arquivo da B3 que as completa."""
+    return {"itens": b3_cotahist.pendentes(request.app.state.pool.connection, datetime.now(TZ).date())}
+
+
+@router.post("/cadastro-opcoes/b3")
+async def cadastro_opcoes_b3(request: Request):
+    """Completa strike e vencimento com o arquivo de cotações históricas da B3 (ZIP ou TXT), baixado pela pessoa."""
+    bruto = await request.body()
+    if not bruto:
+        raise HTTPException(422, "arquivo vazio")
+    if len(bruto) > b3_cotahist.MAX_UPLOAD:
+        raise HTTPException(413, "arquivo grande demais")
+    try:  # leitura e gravação fora do event loop, para não travar as outras telas
+        return await run_in_threadpool(b3_cotahist.importar, request.app.state.write_pool.connection, bruto,
+                                       datetime.now(TZ).date())
+    except b3_cotahist.B3Error as e:
+        raise HTTPException(422, str(e))
