@@ -379,9 +379,17 @@ def _ativa(e: dict, d: date) -> bool:
     return e["valido_de"] <= d and (e["valido_ate"] is None or e["valido_ate"] >= d)
 
 
+@router.get("/margem/importacoes/mt")
+def mt_atual(request: Request):
+    with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT data_base, criado_em FROM cotacoes.margem_importacao "
+                    "WHERE fonte='MT' ORDER BY data_base DESC, criado_em DESC, id DESC LIMIT 1")
+        return cur.fetchone() or {"data_base": None, "criado_em": None}
+
+
 @router.post("/margem/importacoes/mt")
 async def importar_mt_painel(request: Request):
-    """Upload do MT{AAMMDD}.zip pelo painel: substitui o MT atual pelo novo (pode ser de data antiga)."""
+    """Upload do MT{AAMMDD}.zip pelo painel: preserva as bases anteriores."""
     from .margem_rotas import MAX_UPLOAD, importar_mt_bytes
     bruto = await request.body()
     if not bruto:
@@ -390,7 +398,7 @@ async def importar_mt_painel(request: Request):
         raise HTTPException(413, "arquivo grande demais")
     from starlette.concurrency import run_in_threadpool
     # leitura do zip + gravação no banco rodam fora do event loop (não travam as outras telas)
-    return await run_in_threadpool(importar_mt_bytes, request.app.state.write_pool, bruto, True)
+    return await run_in_threadpool(importar_mt_bytes, request.app.state.write_pool, bruto, False)
 
 
 @router.get("/margem/equivalencias/pendentes")

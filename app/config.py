@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    b3_mt_ativo: bool = False
     database_url: str
     api_token: str
     painel_token: str = ""   # protege /painel (tela web); vazio = painel desativado

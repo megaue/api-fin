@@ -32,3 +32,15 @@ No Jenkins: criar credenciais do tipo *Secret text* (`cotacao-database-url`, `co
 - TLS (proxy reverso) na frente da API.
 - `POST /cotacoes` ainda não exige autenticação.
 - Testes de integração (`RUN_INTEGRATION=1 pytest`) gravam no banco apontado por `DATABASE_URL` — usar só contra homolog/teste.
+
+### MT da B3
+
+A imagem ativa B3_MT_ATIVO=true. Fora do Docker o padrão é desligado.
+Requer sql/009_margem.sql e sql/017_cotacao_fechamento.sql já aplicados.
+Das 04h às 07h de São Paulo, a API tenta o MT do dia a cada 15 minutos
+até o primeiro sucesso. Acompanhe os logs de rotina_mt e cotacoes.rotina_execucao
+(rotina b3_mt). Falhas preservam a última base. Não há gravação do ZIP em disco.
+
+GET /painel/api/margem/importacoes/mt usa o Bearer do painel e retorna
+data_base e criado_em da base mais recente (ambos null sem importação).
+O POST do painel preserva o histórico, inclusive ao enviar um MT antigo.
