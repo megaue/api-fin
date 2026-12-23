@@ -49,6 +49,26 @@ da nota são rateadas entre as operações; o IRRF não entra nas taxas: é
 rateado entre as operações (day trade pelo lucro, comum pelo valor vendido) e abate a DARF na aba Imposto de renda. O IRRF
 comum só conta se foi descontado do líquido da nota.
 
+## Preços de fechamento e cadastro de opções
+
+`python -m app.mais_retorno` (ou `POST /painel/api/precos/atualizar`, com o `PAINEL_TOKEN`) roda em duas etapas:
+
+1. B3: completa strike e vencimento que faltam em `ativo`, pelo arquivo diário público (COTAHIST). Só preenche o que está
+   vazio. O arquivo traz apenas séries negociadas no dia; a busca volta até 5 pregões.
+   A B3 ajusta o strike quando o ativo-objeto paga proventos; um strike já preenchido não acompanha esse ajuste.
+2. Mais Retorno: grava o fechamento em `cotacao_fechamento`. Só consulta opções sem preço na coleta
+   intradiária (ações e opções já coletadas ficam de fora). Começa pelas que não têm preço nenhum; as que só têm o
+   fechamento gravado aqui seguem sendo atualizadas. Em cada grupo, primeiro o que está em carteira.
+
+A API executa a rotina sozinha todo dia às 12:00 de São Paulo (`MAIS_RETORNO_HORARIO`), qualquer que seja o fuso do
+servidor. Se estiver fora do ar nesse horário, executa ao voltar, no mesmo dia. `rotina_execucao` garante uma execução por
+dia, mesmo com vários workers, e guarda o resultado.
+
+Requer `sql/017` (aplicar **antes** de publicar: o painel lê a tabela nova) e `MAIS_RETORNO_TOKEN`. Cada código custa 1
+crédito do plano, com limite de `MAIS_RETORNO_LIMITE` (16, que cabe nos 500 créditos mensais do plano grátis) por execução; `--simular` mostra a fila sem gastar nada. O
+fechamento sai com um pregão de atraso e sem book. O painel usa a coleta intradiária e só recorre ao fechamento quando ele
+é de um pregão mais novo ou é o único preço. `POST /cotacoes` não muda.
+
 ## Painel web
 
 `GET /painel` serve a tela (abas: operações abertas com resultado, IR estimado do mês com compensação de prejuízo,

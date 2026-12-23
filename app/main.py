@@ -10,6 +10,7 @@ from .margem_rotas import router as margem_router
 from .opcoes import router as opcoes_router
 from .painel import pagina as painel_pagina, router as painel_router
 from .posicoes import router as posicoes_router
+from .rotina_precos import iniciar as iniciar_rotina_precos
 from .config import settings
 from .schemas import CotacaoRequest, CotacaoResponse
 from .service import consultar, resolver_periodo
@@ -31,7 +32,9 @@ async def lifespan(app: FastAPI):
         kwargs={"connect_timeout": 10},
         open=True,
     )
+    parar_rotina = iniciar_rotina_precos(app.state.write_pool.connection)
     yield
+    parar_rotina()
     app.state.pool.close()
     app.state.write_pool.close()
 
@@ -44,6 +47,17 @@ if not _log_notif.handlers:
     _log_notif.addHandler(_h)
 _log_notif.setLevel(logging.INFO)
 _log_notif.propagate = False
+_log_margem = logging.getLogger("margem")
+if not _log_margem.handlers:
+    _log_margem.addHandler(_h)
+_log_margem.setLevel(logging.INFO)
+_log_margem.propagate = False
+for _nome in ("mais_retorno", "rotina_precos"):
+    _log = logging.getLogger(_nome)
+    if not _log.handlers:
+        _log.addHandler(_h)
+    _log.setLevel(logging.INFO)
+    _log.propagate = False
 
 app = FastAPI(title="API de Cotações", version="1.1.0", lifespan=lifespan)
 app.include_router(analises_router)

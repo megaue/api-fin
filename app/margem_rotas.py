@@ -1,4 +1,6 @@
 """Rotas /v1/margem/*: estimativa de margem (proxy_hp2). Nenhuma rota move garantias nem envia ordens."""
+import logging
+import time
 from datetime import date
 from typing import Annotated, Literal
 
@@ -12,6 +14,7 @@ from .analises import autenticar
 from .margem import METODO, MargemError
 from .margem_import import ler_equivalencias_csv, ler_limites_xlsx, ler_mt_zip
 
+log = logging.getLogger("margem")
 router = APIRouter(prefix="/v1/margem", tags=["margem"], dependencies=[Depends(autenticar)])
 CONTA = "principal"
 MAX_UPLOAD = 120 * 1024 * 1024
@@ -159,16 +162,27 @@ async def _corpo(request: Request) -> bytes:
 
 def importar_mt_bytes(write_pool, bruto: bytes, substituir: bool = False) -> dict:
     """Lê e grava o MT. ``substituir``: o novo arquivo passa a ser o único MT (os anteriores são apagados)."""
+    t0 = time.monotonic()
+    log.info("mt_upload_recebido bytes=%d substituir=%s", len(bruto), substituir)
     try:
         arq = ler_mt_zip(bruto)
     except MargemError as e:
+        log.warning("mt_upload_rejeitado motivo=%s", e)
         raise _erro(e) from e
-    with write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        imp_id, nova = dados.importar(cur, "MT", arq["data_base"], arq["versao_leiaute"], arq["sha256_conteudo"],
-                                      arq["sha256_arquivo"], arq["n_instrumentos"], arq["n_registros"])
-        if nova:
-            dados.gravar_instrumentos(cur, imp_id, arq["instrumentos"])
-        removidas = dados.remover_outras_mt(cur, imp_id) if substituir else 0
+    log.info("mt_upload_lido data_base=%s instrumentos=%d segundos=%.1f",
+             arq["data_base"], len(arq["instrumentos"]), time.monotonic() - t0)
+    try:
+        with write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            imp_id, nova = dados.importar(cur, "MT", arq["data_base"], arq["versao_leiaute"], arq["sha256_conteudo"],
+                                          arq["sha256_arquivo"], arq["n_instrumentos"], arq["n_registros"])
+            if nova:
+                dados.gravar_instrumentos(cur, imp_id, arq["instrumentos"])
+            removidas = dados.remover_outras_mt(cur, imp_id) if substituir else 0
+    except Exception:
+        log.exception("mt_upload_falhou_no_banco segundos=%.1f", time.monotonic() - t0)
+        raise
+    log.info("mt_upload_gravado importacao_id=%s nova=%s substituidas=%d segundos=%.1f",
+             imp_id, nova, removidas, time.monotonic() - t0)
     return {"importacao_id": imp_id, "nova": nova, "data_base": arq["data_base"].isoformat(),
             "instrumentos": len(arq["instrumentos"]), "ambiguos_ignorados": arq["n_ambiguos"],
             "substituidas": removidas}

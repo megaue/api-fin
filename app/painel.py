@@ -17,6 +17,7 @@ from psycopg import errors as pgerr
 from psycopg.rows import dict_row
 
 from .config import settings
+from .mais_retorno import MaisRetornoError, atualizar as atualizar_precos
 
 _bearer = HTTPBearer(auto_error=False)
 ABAS_PAINEL = {"", "abertas", "ir", "historico", "posicoes", "exposicao", "lancamentos", "notas",
@@ -383,14 +384,27 @@ LEFT JOIN cotacoes.estrategia_opcao g ON g.id = o.estrategia_id
 LEFT JOIN cotacoes.ativo a ON a.codigo = v.serie
 WHERE v.desfecho IS NULL ORDER BY v.data_abertura, v.id
 """
+# última cotação da coleta intradiária; se houver fechamento externo de pregão mais novo (ou só ele), vale o fechamento,
+# sem book e com o horário de referência às 18h do pregão
 SQL_PRECOS = """
-SELECT a.codigo, a.vencimento, a.strike AS strike_cadastro, c.ultimo, c.ultimo_negocio_em, c.oferta_compra, c.oferta_venda,
-       c.volume_oferta_compra, c.volume_oferta_venda, c.intervalo_em
-FROM cotacoes.ativo a
-JOIN LATERAL (SELECT ultimo, ultimo_negocio_em, oferta_compra, oferta_venda, volume_oferta_compra,
-                     volume_oferta_venda, intervalo_em FROM cotacoes.cotacao
-              WHERE ativo_id = a.id ORDER BY intervalo_em DESC LIMIT 1) c ON true
-WHERE a.codigo = ANY(%s)
+SELECT k.codigo, a.vencimento, a.strike AS strike_cadastro,
+       CASE WHEN x.usar THEN f.fechamento ELSE c.ultimo END AS ultimo,
+       CASE WHEN x.usar THEN x.fechado_em ELSE c.ultimo_negocio_em END AS ultimo_negocio_em,
+       CASE WHEN x.usar THEN NULL ELSE c.oferta_compra END AS oferta_compra,
+       CASE WHEN x.usar THEN NULL ELSE c.oferta_venda END AS oferta_venda,
+       CASE WHEN x.usar THEN NULL ELSE c.volume_oferta_compra END AS volume_oferta_compra,
+       CASE WHEN x.usar THEN NULL ELSE c.volume_oferta_venda END AS volume_oferta_venda,
+       CASE WHEN x.usar THEN x.fechado_em ELSE c.intervalo_em END AS intervalo_em
+FROM (SELECT DISTINCT unnest(%s::text[]) AS codigo) k
+LEFT JOIN cotacoes.ativo a ON a.codigo = k.codigo
+LEFT JOIN LATERAL (SELECT pregao, ultimo, ultimo_negocio_em, oferta_compra, oferta_venda, volume_oferta_compra,
+                          volume_oferta_venda, intervalo_em FROM cotacoes.cotacao
+                   WHERE ativo_id = a.id ORDER BY intervalo_em DESC LIMIT 1) c ON true
+LEFT JOIN LATERAL (SELECT pregao, fechamento FROM cotacoes.cotacao_fechamento
+                   WHERE codigo = k.codigo ORDER BY pregao DESC LIMIT 1) f ON true
+CROSS JOIN LATERAL (SELECT f.pregao IS NOT NULL AND (c.pregao IS NULL OR f.pregao > c.pregao) AS usar,
+                           (f.pregao + time '18:00') AT TIME ZONE 'America/Sao_Paulo' AS fechado_em) x
+WHERE c.intervalo_em IS NOT NULL OR f.pregao IS NOT NULL
 """
 
 
@@ -576,3 +590,13 @@ def abertas(request: Request):
                [i["resultado_marcado"] for i in itens_est if i["resultado_marcado"] is not None], Decimal(0))
     return {"simples": itens_simples, "estrategias": itens_est, "total_nao_realizado": _q(soma),
             "aviso": "Marcação pela última cotação (ou média bid/ask); antes de taxas."}
+
+
+@router.post("/precos/atualizar")
+def precos_atualizar(request: Request, limite: Annotated[int | None, Query(ge=1, le=200)] = None, simular: bool = False):
+    """Completa strike e vencimento pela B3 e busca o fechamento na Mais Retorno, só das opções sem preço
+    na coleta."""
+    try:
+        return atualizar_precos(request.app.state.write_pool.connection, limite, simular)
+    except MaisRetornoError as e:
+        raise HTTPException(503, str(e))
