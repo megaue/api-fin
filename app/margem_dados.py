@@ -1,5 +1,6 @@
 """Acesso ao banco da margem (cursor com ``dict_row``). Sem regra de negócio: só leitura/gravação."""
 import json
+import logging
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -8,6 +9,8 @@ from psycopg.types.json import Jsonb
 
 from .margem import Instrumento
 from .posicoes import SQL_EXPO_OPS
+
+log = logging.getLogger("margem")
 
 
 def datas_mt(cur) -> list[date]:
@@ -110,6 +113,34 @@ def gravar_instrumentos(cur, imp_id: int, instrumentos: dict[str, Instrumento]) 
         "cred_phi1, cred_phi2) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
         [(imp_id, c, i.id, i.origem, i.preco, i.compra, i.venda, i.cred_phi1, i.cred_phi2)
          for c, i in instrumentos.items()])
+
+
+def codigos_gravados(cur, imp_id: int) -> set[str]:
+    cur.execute("SELECT codigo FROM cotacoes.margem_instrumento WHERE importacao_id = %s", (imp_id,))
+    return {r["codigo"] for r in cur.fetchall()}
+
+
+def gravar_mt(cur, arq: dict) -> tuple[int, bool, int]:
+    """Grava o MT lido por ``ler_mt_zip``. Retorna (id, nova, regravados), tudo na transação do cursor.
+
+    Arquivo já importado: se faltarem no banco códigos que a leitura atual encontra (ex.: o leitor passou a
+    aproveitar linhas que antes descartava), os instrumentos dessa importação são regravados; senão, nada muda.
+    """
+    imp_id, nova = importar(cur, "MT", arq["data_base"], arq["versao_leiaute"], arq["sha256_conteudo"],
+                            arq["sha256_arquivo"], arq["n_instrumentos"], arq["n_registros"])
+    instrumentos, regravados = arq["instrumentos"], 0
+    if nova:
+        gravar_instrumentos(cur, imp_id, instrumentos)
+    else:
+        # trava a importação: dois reenvios simultâneos não regravam ao mesmo tempo
+        cur.execute("SELECT id FROM cotacoes.margem_importacao WHERE id = %s FOR UPDATE", (imp_id,))
+        if instrumentos.keys() - codigos_gravados(cur, imp_id):
+            cur.execute("DELETE FROM cotacoes.margem_instrumento WHERE importacao_id = %s", (imp_id,))
+            gravar_instrumentos(cur, imp_id, instrumentos)
+            regravados = len(instrumentos)
+    log.info("mt_codigos importacao_id=%s juntados=%d descartados=%d regravados=%d",
+             imp_id, arq["n_juntados"], arq["n_ambiguos"], regravados)
+    return imp_id, nova, regravados
 
 
 def gravar_limites(cur, imp_id: int, limites: dict[str, dict]) -> None:

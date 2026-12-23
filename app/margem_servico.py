@@ -86,8 +86,8 @@ def _alertas(res: dict, aviso: Optional[dict]) -> list[dict]:
                   "mensagem": "Pernas de estratégias ficaram fora de R (sem compensação de travas)."})
     if res.get("ausentes_mt"):
         a.append({"codigo": "ausentes_no_mt", "ativos": sorted(e["codigo"] for e in res["ausentes_mt"]),
-                  "mensagem": "Fora do cálculo por não constarem no MT importado (arquivo desatualizado ou falta de "
-                              "equivalência?): "
+                  "mensagem": "Fora do cálculo por falta de dados utilizáveis no MT importado (arquivo desatualizado, "
+                              "falta de equivalência ou código repetido no arquivo com valores divergentes?): "
                               + ", ".join(sorted(e["codigo"] for e in res["ausentes_mt"])) + "."})
     if not res["liquidez_modelada"]:
         a.append({"codigo": "liquidez_nao_modelada", "mensagem": "L = 0."})

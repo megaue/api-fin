@@ -173,10 +173,7 @@ def importar_mt_bytes(write_pool, bruto: bytes, substituir: bool = False) -> dic
              arq["data_base"], len(arq["instrumentos"]), time.monotonic() - t0)
     try:
         with write_pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            imp_id, nova = dados.importar(cur, "MT", arq["data_base"], arq["versao_leiaute"], arq["sha256_conteudo"],
-                                          arq["sha256_arquivo"], arq["n_instrumentos"], arq["n_registros"])
-            if nova:
-                dados.gravar_instrumentos(cur, imp_id, arq["instrumentos"])
+            imp_id, nova, regravados = dados.gravar_mt(cur, arq)
             removidas = dados.remover_outras_mt(cur, imp_id) if substituir else 0
     except Exception:
         log.exception("mt_upload_falhou_no_banco segundos=%.1f", time.monotonic() - t0)
@@ -185,7 +182,7 @@ def importar_mt_bytes(write_pool, bruto: bytes, substituir: bool = False) -> dic
              imp_id, nova, removidas, time.monotonic() - t0)
     return {"importacao_id": imp_id, "nova": nova, "data_base": arq["data_base"].isoformat(),
             "instrumentos": len(arq["instrumentos"]), "ambiguos_ignorados": arq["n_ambiguos"],
-            "substituidas": removidas}
+            "juntados": arq["n_juntados"], "regravados": regravados, "substituidas": removidas}
 
 
 @router.post("/importacoes/mt")

@@ -6,7 +6,7 @@ from decimal import Decimal as D
 import pytest
 from fastapi.testclient import TestClient
 
-from app import margem_rotas
+from app import margem_dados, margem_rotas
 from app.main import app
 from app.margem import MargemError, parse_mt
 from app.margem_import import ler_equivalencias_csv, ler_mt_zip
@@ -69,7 +69,7 @@ def test_parse_mt_ambiguos_sao_ignorados():
     dup = [l for l in linhas if l.startswith("INSTRUMENT;")][0]
     partes = dup.split(";")
     partes[1] = "OUTRO-ID"
-    mt, _, _ = parse_mt(linhas + [";".join(partes), "MTM;2;;;;;"], None, "2026-12-11", ambig := set())
+    mt, _, _ = parse_mt(linhas + [";".join(partes), "MTM;2;999;999;999;999;"], None, "2026-12-11", ambig := set())
     assert ambig
     assert all(c not in mt for c in ambig)
 
@@ -191,6 +191,7 @@ def test_sem_equivalencia_ausente_do_mt_fica_fora_com_alerta():
     assert D(r["R"]) == D(FX["esperado"]["R"]) and D(r["G"]) == D(FX["esperado"]["G"])
     alerta = next(a for a in r["alertas"] if a["codigo"] == "ausentes_no_mt")
     assert alerta["ativos"] == ["NOVA3", "NOVAX99"] and "equivalência" in alerta["mensagem"]
+    assert "repetido" in alerta["mensagem"] and "não constar" not in alerta["mensagem"]
 
 
 def test_equivalencia_ativa_tem_prioridade_sobre_o_proprio_codigo():
@@ -206,3 +207,74 @@ def test_equivalencia_ambigua_continua_erro():
     eq = [{"app": a, "b3": c, "valido_de": date(2026, 12, 11), "valido_ate": None} for c in (a, b)]
     with pytest.raises(MargemError, match="ambígua"):
         _conta_mt({a: -100}, eq)
+
+
+# ---------- reimportação do mesmo arquivo ----------
+class _Banco(_Ctx):
+    """Conexão/cursor falsos: guarda os códigos de uma importação que já existe (id 7)."""
+
+    def __init__(self, codigos):
+        self.codigos, self.sql, self.conexoes = list(codigos), [], 0
+
+    def connection(self):
+        self.conexoes += 1
+        return self
+
+    def execute(self, sql, params=()):
+        self.sql.append(sql)
+        self.r = []
+        if sql.startswith("SELECT id FROM cotacoes.margem_importacao"):
+            self.r = [{"id": 7}]
+        elif sql.startswith("SELECT codigo"):
+            self.r = [{"codigo": c} for c in self.codigos]
+        elif sql.startswith("DELETE FROM cotacoes.margem_instrumento"):
+            assert params == (7,)
+            self.codigos = []
+
+    def executemany(self, sql, linhas):
+        assert sql.startswith("INSERT INTO cotacoes.margem_instrumento")
+        self.sql.append(sql)
+        self.codigos += [linha[1] for linha in linhas]
+
+    def fetchone(self):
+        return self.r[0] if self.r else None
+
+    def fetchall(self):
+        return self.r
+
+
+def _zip_mt_repetido():
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("MaximumTheoreticalMargin.csv", "\n".join([
+            "2026-12-22;maximumTheoreticalMargin;1",
+            "INSTRUMENT;1;8;BVMF;10;PETR4", "MTM;2;1;2;3;3;",
+            "INSTRUMENT;2;8;BVMF;50,83;SUZB3", "MTM;2;;;40,66;40,66;",
+            "INSTRUMENT;3;8;BVMF;50,09;SUZB3", "MTM;2;40,07;62,61;;;",
+            "INSTRUMENT;4;8;BVMF;1;LFT", "MTM;2;;;1;1;",
+            "INSTRUMENT;5;8;BVMF;2;LFT", "MTM;2;;;2;2;"]))
+    return b.getvalue()
+
+
+def test_reimportacao_regrava_quando_faltam_codigos(caplog):
+    banco = _Banco(["PETR4"])
+    with caplog.at_level("INFO", logger="margem"):
+        r = margem_rotas.importar_mt_bytes(banco, _zip_mt_repetido())
+    assert sorted(banco.codigos) == ["PETR4", "SUZB3"] and banco.conexoes == 1
+    assert r["importacao_id"] == 7 and r["nova"] is False
+    assert (r["juntados"], r["ambiguos_ignorados"], r["regravados"]) == (1, 1, 2)
+    assert "juntados=1 descartados=1 regravados=2" in caplog.text
+
+
+def test_reimportacao_completa_nao_regrava():
+    banco = _Banco(["PETR4", "SUZB3"])
+    r = margem_rotas.importar_mt_bytes(banco, _zip_mt_repetido())
+    assert r["regravados"] == 0 and sorted(banco.codigos) == ["PETR4", "SUZB3"]
+    assert not any("margem_instrumento" in s and not s.startswith("SELECT") for s in banco.sql)
+
+
+def test_importacao_nova_grava_uma_vez(monkeypatch):
+    banco = _Banco([])
+    monkeypatch.setattr(margem_dados, "importar", lambda *a: (7, True))
+    r = margem_rotas.importar_mt_bytes(banco, _zip_mt_repetido())
+    assert r["nova"] is True and r["regravados"] == 0 and sorted(banco.codigos) == ["PETR4", "SUZB3"]
