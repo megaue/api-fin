@@ -10,6 +10,10 @@ nav{display:inline-flex;gap:4px;background:var(--panel);border:1px solid var(--b
 nav button{background:none;border:0;border-radius:7px;color:var(--mut);padding:5px 10px;cursor:pointer;font:inherit;font-size:13px;font-weight:500}
 nav button:hover{color:var(--fg)}nav button.on{background:var(--acc);color:#fff}nav button i{font-style:normal}nav button span{margin-left:6px}
 #burger{display:none;align-items:center;gap:10px;width:100%;background:var(--panel);border:1px solid var(--bd);border-radius:12px;color:var(--fg);padding:10px 14px;font:inherit;font-weight:500;cursor:pointer;margin-bottom:10px}#burger i{font-style:normal;font-size:20px;line-height:1}
+.topo{display:flex;align-items:center;gap:8px}.topo h1{margin:0 auto 0 0}
+.tb{display:inline-flex;align-items:center;justify-content:center;height:36px;min-width:36px;padding:0 10px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;color:var(--fg);font:inherit;font-size:13px;font-weight:500;white-space:nowrap;cursor:pointer}.tb:hover{background:var(--row)}.tb[hidden]{display:none}.tb:disabled{opacity:.5;cursor:default}.tb.alerta{color:var(--warn);border-color:#4a3d16;background:#2a2412}
+.mais{position:relative}.mais summary{list-style:none;font-size:18px}.mais summary::-webkit-details-marker{display:none}.mais>div{position:absolute;right:0;top:100%;z-index:20;margin-top:6px;min-width:210px;padding:6px;background:var(--panel);border:1px solid var(--bd);border-radius:12px;box-shadow:0 8px 24px #0008}.mais>div button{display:block;width:100%;padding:11px 12px;background:none;border:0;border-radius:8px;color:var(--fg);font:inherit;text-align:left;cursor:pointer}.mais>div button:hover{background:var(--row)}.mais>div button:disabled{opacity:.5}
+.tinfo{display:flex;flex-wrap:wrap;gap:2px 14px;margin:6px 0 14px;font-size:12px}
 section{background:var(--panel);border:1px solid var(--bd);border-radius:14px;padding:16px}
 .scroll{overflow-x:auto}
 table{border-collapse:separate;border-spacing:0 6px;width:100%;margin:4px 0 14px}
@@ -54,7 +58,7 @@ label{color:var(--mut);font-size:12px}
 .nbar{position:sticky;bottom:0;display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--panel);border-top:1px solid var(--bd);padding:12px 0}
 @media(max-width:640px){
 body{padding:10px}section{padding:10px;border-radius:12px}
-#burger{display:flex}nav{display:none;flex-direction:column;width:100%}nav.open{display:flex}nav button{text-align:left;padding:9px 12px}nav button span{display:inline;margin-left:8px}
+.topo h1,.tb .rot{display:none}.tb{height:44px;min-width:44px}#burger{display:flex;flex:1;width:auto;min-width:0;height:44px;margin:0}#atual{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tinfo{margin:6px 2px 10px}nav{display:none;flex-direction:column;width:100%}nav.open{display:flex}nav button{text-align:left;padding:9px 12px}nav button span{display:inline;margin-left:8px}
 .card{display:inline-block;vertical-align:top;width:47%;min-width:0;min-height:92px;margin:0 2% 10px 0;padding:10px 12px}
 .card b{font-size:17px}h3,.scroll,.aviso,.gr,p,h4{clear:both}
 th,td{padding:8px 9px}.mbox{padding:12px}
@@ -65,9 +69,11 @@ th,td{padding:8px 9px}.mbox{padding:12px}
 <div id="login" hidden><h1>Painel de opções</h1><p>Informe o token de acesso.</p>
 <input id="tk" type="password" autocomplete="off" style="width:100%;box-sizing:border-box"><p><button class="go" title="Entrar" aria-label="Entrar" id="entrar">🔓</button></p><p id="erro"></p></div>
 <div id="app" hidden>
-<h1>Painel de opções <span style="float:right"><span id="mtst" class="mut" style="font-size:12px;font-weight:400"></span> <input type="file" id="mtarq" accept=".zip,application/zip" hidden><button class="go" title="Enviar arquivo MT da B3 (MT{AAMMDD}.zip). Preserva o histórico." aria-label="Enviar arquivo MT" id="mtup">📤 Arquivo MT</button> <button class="go" title="Opções sem strike ou vencimento" id="cadop" hidden></button> <button class="go" title="Atualizar esta tela" aria-label="Atualizar" id="atualizar">🔄 Atualizar</button> <button class="go" title="Sair" aria-label="Sair" id="sair">🚪</button></span></h1>
-<div id="mtdata" class="mut" style="clear:both;padding:6px 0" aria-live="polite"></div>
-<button id="burger" aria-label="Menu" aria-expanded="false"><i>☰</i><span id="atual">Dashboard</span></button>
+<div class="topo"><h1>Painel de opções</h1><button id="burger" aria-label="Menu" aria-expanded="false"><i>☰</i><span id="atual">Dashboard</span></button>
+<button class="tb alerta" title="Opções sem strike ou vencimento" id="cadop" hidden></button><button class="tb" title="Atualizar esta tela" aria-label="Atualizar" id="atualizar">🔄</button>
+<details class="mais" id="mais"><summary class="tb" title="Mais opções" aria-label="Mais opções">⋯</summary><div><button title="Enviar arquivo MT da B3 (MT{AAMMDD}.zip). Preserva o histórico." id="mtup">📤 Enviar arquivo MT</button><button id="sair">🚪 Sair</button></div></details>
+<input type="file" id="mtarq" accept=".zip,application/zip" hidden></div>
+<div class="tinfo"><span id="mtdata" class="mut" aria-live="polite"></span><span id="mtst" class="mut" role="status"></span></div>
 <nav id="menu"><button data-a="dash" class="on" title="Dashboard"><i>📊</i><span>Dashboard</span></button><button data-a="abertas" title="Operações abertas"><i>📂</i><span>Operações abertas</span></button><button data-a="ir" title="Imposto de renda"><i>🧾</i><span>Imposto de renda</span></button><button data-a="hist" title="Histórico"><i>🕘</i><span>Histórico</span></button><button data-a="pos" title="Posições"><i>💼</i><span>Posições</span></button><button data-a="expo" title="Exposição"><i>⚖️</i><span>Exposição</span></button><button data-a="lanc" title="Lançamentos"><i>✏️</i><span>Lançamentos</span></button><button data-a="nota" title="Notas"><i>📄</i><span>Notas</span></button></nav>
 <section id="dash"></section><section id="abertas" hidden></section><section id="ir" hidden></section><section id="hist" hidden></section><section id="pos" hidden></section><section id="expo" hidden></section><section id="lanc" hidden></section><section id="nota" hidden></section></div>
 <script>
@@ -107,13 +113,15 @@ let abaAtiva='dash';
 async function atualizarMT(){
  const el=$('#mtdata');
  try{const m=await api('margem/importacoes/mt');
- el.textContent=m.data_base?'MT B3 · Data-base '+m.data_base.split('-').reverse().join('/')+' · Atualizado em '+new Date(m.criado_em).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'})+' (Brasília)':'MT B3 · Nenhuma base importada';
+ el.textContent=m.data_base?'MT B3 de '+m.data_base.split('-').reverse().join('/')+' · atualizado em '+new Date(m.criado_em).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}):'MT B3 · Nenhuma base importada';
  }catch{el.textContent='MT B3 · Atualização indisponível';}
 }
 setInterval(()=>{if(tok&&!document.hidden)atualizarMT();},300000);
+document.addEventListener('click',e=>{const m=$('#mais');if(m.open&&!e.target.closest('#mais summary'))m.open=false;});
+document.addEventListener('keydown',e=>{const m=$('#mais');if(e.key==='Escape'&&m.open){m.open=false;m.querySelector('summary').focus();}});
 $('#mtup').onclick=()=>$('#mtarq').click();
 $('#mtarq').onchange=async()=>{const f=$('#mtarq').files[0];$('#mtarq').value='';if(!f)return;
- const b=$('#mtup'),st=$('#mtst');b.disabled=true;b.textContent='⏳ Enviando…';st.className='mut';st.textContent=f.name;
+ const b=$('#mtup'),st=$('#mtst');b.disabled=true;st.className='mut';st.textContent='⏳ Enviando '+f.name+'…';
  const ctl=new AbortController(),lim=setTimeout(()=>ctl.abort(),180000);
  try{const r=await fetch('/painel/api/margem/importacoes/mt',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream'},body:f,signal:ctl.signal});
   if(r.status==401||r.status==503){sessionStorage.removeItem('ptk');tok='';mostrar();throw new Error('token inválido');}
@@ -121,10 +129,10 @@ $('#mtarq').onchange=async()=>{const f=$('#mtarq').files[0];$('#mtarq').value=''
   st.className='pos';st.textContent='MT de '+j.data_base.split('-').reverse().join('/')+' processado ('+j.instrumentos.toLocaleString('pt-BR')+' instrumentos)';
   await aba(abaAtiva);
  }catch(e){st.className='neg';st.textContent='Falha no MT: '+(e.name==='AbortError'?'o servidor não respondeu em 3 minutos':e.message);}
- finally{clearTimeout(lim);b.disabled=false;b.textContent='📤 Arquivo MT';}};
+ finally{clearTimeout(lim);b.disabled=false;}};
 let cadOp=[];
 async function verCadOp(){try{cadOp=(await api('cadastro-opcoes')).itens;}catch(e){cadOp=[];}
- const b=$('#cadop');b.hidden=!cadOp.length;b.textContent='⚠️ Sem strike/vencimento ('+cadOp.length+')';}
+ const b=$('#cadop');b.hidden=!cadOp.length;b.innerHTML='⚠️&nbsp;<span class="rot">Sem strike/vencimento&nbsp;</span>'+cadOp.length;b.setAttribute('aria-label',cadOp.length+' opções sem strike ou vencimento');}
 const linhasCadOp=l=>`<table><tr><th>Série</th><th>Falta</th><th>Pregão do arquivo</th></tr>${l.map(x=>`<tr><td>${esc(x.codigo)}</td><td>${esc(x.falta.join(' e '))}</td><td>${dbr(x.pregao)}</td></tr>`).join('')}</table>`;
 $('#cadop').onclick=()=>{fecharModal();const d=document.createElement('div');d.id='modal';d.className='moverlay';
  d.innerHTML=`<div class="mbox"><div class="mtop"><h3 style="margin:0">Completar strike e vencimento</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>
@@ -140,8 +148,8 @@ $('#cadop').onclick=()=>{fecharModal();const d=document.createElement('div');d.i
    $('#cadlst').innerHTML=j.pendentes.length?linhasCadOp(j.pendentes):'';$('#cadarq').value='';await aba(abaAtiva,false);
   }catch(e){st.className='neg';st.textContent=e.message;}
   finally{b.disabled=false;b.textContent='📤 Enviar';}};};
-$('#atualizar').onclick=async()=>{const b=$('#atualizar');b.disabled=true;b.textContent='⏳ Atualizando…';
- try{await aba(abaAtiva);}finally{b.disabled=false;b.textContent='🔄 Atualizar';b.title='Atualizado às '+new Date().toLocaleTimeString('pt-BR');}};
+$('#atualizar').onclick=async()=>{const b=$('#atualizar');b.disabled=true;b.textContent='⏳';
+ try{await aba(abaAtiva);}finally{b.disabled=false;b.textContent='🔄';b.title='Atualizado às '+new Date().toLocaleTimeString('pt-BR');}};
 function aba(a,empurrar=true){abaAtiva=a;atualizarMT();verCadOp();if(empurrar){const u='/painel'+(ROTAS[a]?'/'+ROTAS[a]:'');if(location.pathname!==u)history.pushState(null,'',u);}document.title='Painel · '+(document.querySelector('nav button[data-a="'+a+'"]')?.title||'');document.querySelectorAll('nav button').forEach(b=>{b.classList.toggle('on',b.dataset.a==a);if(b.dataset.a==a)$('#atual').textContent=b.title;});
  for(const s of['dash','abertas','ir','hist','pos','expo','lanc','nota'])$('#'+s).hidden=s!=a;return ({dash,abertas,ir,hist,pos,expo,lanc,nota})[a]().catch(e=>{$('#'+a).innerHTML='<p class="neg">'+esc(e.message)+'</p>';});}
 const hora=v=>v?esc(String(v).replace('T',' ').slice(0,16)):'—';
