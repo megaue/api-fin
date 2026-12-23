@@ -193,3 +193,68 @@ def test_rota_posicoes_aponta_para_posicoes():
     from app.posicoes import posicoes, router
     rotas = [r for r in router.routes if r.path.endswith("/posicoes") and "GET" in r.methods]
     assert [r.endpoint for r in rotas] == [posicoes]
+
+
+class _PoolFalso:
+    def connection(self):
+        from unittest.mock import MagicMock
+        return MagicMock()
+
+
+def test_pendentes_nao_lista_o_que_o_mt_resolve(monkeypatch):
+    from datetime import timedelta
+    from app import margem_dados as dados
+    hoje = date.today()
+    ontem, amanha = hoje - timedelta(days=1), hoje + timedelta(days=1)
+
+    def eq(cod, b3, de=ontem):
+        return {"app": cod, "b3": b3, "valido_de": de, "valido_ate": None}
+
+    equiv = [eq("FUTUA10", "FUTUA10", amanha), eq("FUTUA20", "FUTUA20", amanha), eq("AMBIA10", "AMBIA10"),
+             eq("AMBIA10", "AMBIA11"), eq("BBDCA143", "BBDC4"), eq("OKAYA10", "OKAYA10")]
+    series = ["VALEA593", "FORAA10", "FUTUA10", "FUTUA20", "AMBIA10", "BBDCA143", "OKAYA10"]
+    no_mt = {"VALEA593": "1", "FUTUA10": "2", "AMBIA10": "3", "BBDCA143": "4", "GARA3": "5"}
+    usadas = []
+
+    def ids(cur, data, codigos):
+        usadas.append(data)
+        return {c: i for c, i in no_mt.items() if c in codigos}
+
+    monkeypatch.setattr(dados, "carregar_equivalencias", lambda cur: equiv)
+    monkeypatch.setattr(dados, "carregar_opcoes", lambda cur: ({s: -100 for s in series}, {}))
+    monkeypatch.setattr(dados, "carregar_garantias", lambda cur, conta, d: {"GARA3": 100, "GARB3": 100})
+    monkeypatch.setattr(dados, "datas_mt", lambda cur: [ontem, amanha])
+    monkeypatch.setattr(dados, "ids_mt", ids)
+    monkeypatch.setattr(app.state, "pool", _PoolFalso(), raising=False)
+    r = TestClient(app, headers={"Authorization": "Bearer painel-teste"}).get(
+        "/painel/api/margem/equivalencias/pendentes")
+    assert r.status_code == 200, r.text
+    itens = {i["app"]: i for i in r.json()["itens"]}
+    assert set(itens) == {"FORAA10", "FUTUA20", "AMBIA10", "BBDCA143", "GARB3"}
+    assert itens["AMBIA10"]["sugestao_id_mt"] == "3" and itens["FORAA10"]["sugestao_id_mt"] is None
+    assert usadas == [ontem]          # mesmo MT do cálculo: ignora data-base futura
+
+
+@pytest.mark.parametrize("erro,nivel", [("http", "WARNING"), ("outro", "ERROR")])
+def test_margem_indisponivel_e_registrada_no_log(monkeypatch, erro, nivel):
+    import logging
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app import margem_rotas
+    from app.posicoes import _margem_exposicao
+
+    def falha(cur, data):
+        raise HTTPException(503, "motivo-x") if erro == "http" else RuntimeError("falhou")
+
+    regs = []
+    h = logging.Handler()
+    h.emit = regs.append
+    lg = logging.getLogger("margem")
+    lg.addHandler(h)
+    monkeypatch.setattr(margem_rotas, "_montar", falha)
+    try:
+        r = _margem_exposicao(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=_PoolFalso()))))
+    finally:
+        lg.removeHandler(h)
+    assert r["disponivel"] is False and [x.levelname for x in regs] == [nivel]
+    assert ("motivo-x" in regs[0].getMessage()) if erro == "http" else regs[0].exc_info

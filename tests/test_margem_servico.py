@@ -169,3 +169,40 @@ def test_calcular_conta_mt_desatualizado_nao_bloqueia():
     assert D(r["R"]) == D(FX["esperado"]["R"])
     assert [e["codigo"] for e in r["ausentes_mt"]] == ["NOVAX99"]
     assert "ausentes_no_mt" in {a["codigo"] for a in r["alertas"]}
+
+
+def _conta_mt(op, eq=(), ga=None):
+    lim = {x["b3"]: x["isin_limite"][1] for x in FX["linhas"] if x["tipo"] == "garantia"}
+    return calcular_conta(op, ga or {}, {}, list(eq), _mt(), lim, date(2026, 12, 11), date(2026, 12, 11))
+
+
+def test_sem_equivalencia_presente_no_mt_entra_no_calculo():
+    op = {x["b3"]: x["quantidade"] for x in FX["linhas"] if x["tipo"] == "opcao"}
+    ga = {x["b3"]: x["quantidade"] for x in FX["linhas"] if x["tipo"] == "garantia"}
+    r = _conta_mt(op, ga=ga)
+    assert D(r["R"]) == D(FX["esperado"]["R"]) and D(r["G"]) == D(FX["esperado"]["G"])
+    assert r["ausentes_mt"] == [] and "ausentes_no_mt" not in {a["codigo"] for a in r["alertas"]}
+
+
+def test_sem_equivalencia_ausente_do_mt_fica_fora_com_alerta():
+    op = {x["b3"]: x["quantidade"] for x in FX["linhas"] if x["tipo"] == "opcao"}
+    ga = {x["b3"]: x["quantidade"] for x in FX["linhas"] if x["tipo"] == "garantia"}
+    r = _conta_mt({**op, "NOVAX99": -100}, ga={**ga, "NOVA3": 100})
+    assert D(r["R"]) == D(FX["esperado"]["R"]) and D(r["G"]) == D(FX["esperado"]["G"])
+    alerta = next(a for a in r["alertas"] if a["codigo"] == "ausentes_no_mt")
+    assert alerta["ativos"] == ["NOVA3", "NOVAX99"] and "equivalência" in alerta["mensagem"]
+
+
+def test_equivalencia_ativa_tem_prioridade_sobre_o_proprio_codigo():
+    a, b = [x["b3"] for x in FX["linhas"] if x["tipo"] == "opcao"][:2]   # os dois existem no MT
+    e = {"app": a, "b3": b, "valido_de": date(2026, 12, 11), "valido_ate": None}
+    assert [o["codigo"] for o in _conta_mt({a: -100}, [e])["opcoes"]] == [b]
+    vencida = {**e, "valido_de": date(2026, 12, 1), "valido_ate": date(2026, 12, 10)}
+    assert [o["codigo"] for o in _conta_mt({a: -100}, [vencida])["opcoes"]] == [a]
+
+
+def test_equivalencia_ambigua_continua_erro():
+    a, b = [x["b3"] for x in FX["linhas"] if x["tipo"] == "opcao"][:2]
+    eq = [{"app": a, "b3": c, "valido_de": date(2026, 12, 11), "valido_ate": None} for c in (a, b)]
+    with pytest.raises(MargemError, match="ambígua"):
+        _conta_mt({a: -100}, eq)

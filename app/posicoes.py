@@ -5,6 +5,7 @@ Valores de garantia/margem NÃO são calculados aqui (fase 3); o risco máximo d
 """
 import hashlib
 import json
+import logging
 import re
 from datetime import date
 from decimal import Decimal
@@ -21,6 +22,7 @@ from .opcoes import (EstrategiaOpcaoIn, OperacaoOpcaoIn, VincularIn, criar_estra
                      lancamentos_elegiveis, validar_estrategia, validar_vinculo, vincular_estrategia)
 from .painel import SQL_PRECOS, _q, autenticar_painel, preco_atual, subjacente
 
+log = logging.getLogger("margem")
 router = APIRouter(prefix="/painel/api", tags=["painel-posicoes"], dependencies=[Depends(autenticar_painel)])
 
 _COD = r"^[A-Za-z0-9]+$"
@@ -393,10 +395,11 @@ async def importar_mt_painel(request: Request):
 
 @router.get("/margem/equivalencias/pendentes")
 def equivalencias_pendentes(request: Request):
-    """Séries de opções abertas e ativos em garantia que impedem (ou distorcem) a margem estimada.
+    """Séries de opções abertas e ativos em garantia que deixam a margem estimada incompleta ou errada.
 
-    A validade é conferida na mesma data usada pelo cálculo (hoje). ``motivo`` explica o problema;
-    ``sugestao_id_mt`` vem quando o mesmo código existe na importação MT mais recente.
+    A validade é conferida na mesma data usada pelo cálculo (hoje). ``motivo`` explica o problema.
+    Sem equivalência ativa o cálculo usa o próprio código: se ele existe no MT em uso, não é pendência.
+    ``sugestao_id_mt`` vem quando o mesmo código existe no MT em uso (maior data-base até hoje).
     """
     from . import margem_dados as dados
     from .margem_rotas import CONTA
@@ -405,10 +408,11 @@ def equivalencias_pendentes(request: Request):
         equiv = dados.carregar_equivalencias(cur)
         opcoes, _ = dados.carregar_opcoes(cur)
         garantias = dados.carregar_garantias(cur, CONTA, date.today())
-        itens = []
+        itens, sem_ativa = [], set()
         for c in sorted({*opcoes, *garantias}):
             at = [e for e in equiv if e["app"] == c and _ativa(e, ref)]
             if not at:
+                sem_ativa.add(c)
                 fut = [e for e in equiv if e["app"] == c and e["valido_de"] > ref]
                 motivo = (f"equivalência só vale a partir de {min(e['valido_de'] for e in fut)}, depois de hoje ({ref})"
                           if fut else "sem equivalência")
@@ -418,12 +422,11 @@ def equivalencias_pendentes(request: Request):
                 motivo = problema_equivalencia(c, at[0]["b3"])
             if motivo:
                 itens.append({"app": c, "tipo": "opcao" if c in opcoes else "garantia", "motivo": motivo})
-        mt: dict = {}
-        datas = dados.datas_mt(cur) if itens else []
-        if datas:
-            mt, _ = dados.carregar_mt(cur, max(datas))
+        datas = [d for d in dados.datas_mt(cur) if d <= ref] if itens else []
+        ids = dados.ids_mt(cur, max(datas), [it["app"] for it in itens]) if datas else {}
+    itens = [it for it in itens if not (it["app"] in sem_ativa and it["app"] in ids)]
     for it in itens:
-        it["sugestao_id_mt"] = mt[it["app"]].id if it["app"] in mt else None
+        it["sugestao_id_mt"] = ids.get(it["app"])
     return {"data_referencia": ref.isoformat(), "itens": itens}
 
 
@@ -833,8 +836,10 @@ def _margem_exposicao(request: Request) -> dict:
         with request.app.state.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             r = _montar(cur, date.today())[0]
     except HTTPException as e:
+        log.warning("margem_indisponivel motivo=%s", e.detail)
         return {"disponivel": False, "motivo": str(e.detail)}
     except Exception:
+        log.exception("margem_indisponivel erro inesperado")
         return {"disponivel": False, "motivo": "margem indisponível (parâmetros ou tabelas não carregados)"}
     return {"disponivel": True, "estado": r["estado"], "data_base_mt": r["data_base_mt"],
             "margem_consumida": r["R"], "margem_excedente": r["excedente"], "aporte": r["aporte"],
