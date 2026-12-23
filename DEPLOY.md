@@ -37,8 +37,11 @@ No Jenkins: criar credenciais do tipo *Secret text* (`cotacao-database-url`, `co
 
 A imagem ativa B3_MT_ATIVO=true. Fora do Docker o padrão é desligado.
 Requer sql/009_margem.sql e sql/017_cotacao_fechamento.sql já aplicados.
-Das 04h às 07h de São Paulo, a API tenta o MT do dia a cada 15 minutos
-até o primeiro sucesso. Acompanhe os logs de rotina_mt e cotacoes.rotina_execucao
+Das 04h às 08h (inclusive) de São Paulo, a API consulta a data do MT em Pesquisa por Pregão
+a cada 15 minutos até a primeira importação bem-sucedida. Só baixa o ZIP se a data indicada
+for mais recente que a última base importada ou se não houver base.
+Sem novidade, continua consultando até as 08h. Erros de leitura da página geram nova
+tentativa dentro da janela, sem usar a data do relógio no nome do arquivo. Acompanhe os logs de rotina_mt e cotacoes.rotina_execucao
 (rotina b3_mt). Falhas preservam a última base. Não há gravação do ZIP em disco.
 
 GET /painel/api/margem/importacoes/mt usa o Bearer do painel e retorna
