@@ -55,6 +55,8 @@ comum só conta se foi descontado do líquido da nota.
 
 1. B3: completa strike e vencimento que faltam em `ativo`, pelo arquivo diário público (COTAHIST). Só preenche o que está
    vazio. O arquivo traz apenas séries negociadas no dia; a busca volta até 5 pregões.
+   Inclui as operações encerradas nos últimos 12 dias (day trade, por exemplo), só para o cadastro: o preço delas não é
+   buscado. Séries encerradas há mais tempo ficam de fora porque a B3 reutiliza os códigos.
    A B3 ajusta o strike quando o ativo-objeto paga proventos; um strike já preenchido não acompanha esse ajuste.
 2. Mais Retorno: grava o fechamento em `cotacao_fechamento`. Só consulta opções sem preço na coleta
    intradiária (ações e opções já coletadas ficam de fora). Começa pelas que não têm preço nenhum; as que só têm o

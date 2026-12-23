@@ -35,12 +35,17 @@ SQL_FILA = """
 WITH carteira AS (
     SELECT serie AS codigo FROM cotacoes.operacao_opcao WHERE desfecho IS NULL
 ), codigos AS (
-    SELECT codigo, bool_or(em_carteira) AS em_carteira FROM (
-        SELECT codigo, true AS em_carteira FROM carteira
-        UNION ALL SELECT codigo, false FROM cotacoes.ativo) t
+    SELECT codigo, bool_or(em_carteira) AS em_carteira, bool_or(encerrada) AND NOT bool_or(em_carteira) AS so_encerrada
+    FROM (
+        SELECT codigo, true AS em_carteira, false AS encerrada FROM carteira
+        UNION ALL SELECT codigo, false, false FROM cotacoes.ativo
+        -- só as recentes: a B3 reutiliza o código e uma série antiga receberia o vencimento de outro contrato
+        UNION ALL SELECT serie, false, true FROM cotacoes.operacao_opcao o
+        WHERE desfecho IS NOT NULL
+          AND (data_desfecho >= current_date - 12 OR EXISTS (SELECT 1 FROM cotacoes.ativo a WHERE a.codigo = o.serie))) t
     GROUP BY codigo
 )
-SELECT k.codigo, k.em_carteira, a.strike, a.vencimento, q.situacao, q.consultado_em,
+SELECT k.codigo, k.em_carteira, k.so_encerrada, a.strike, a.vencimento, q.situacao, q.consultado_em,
        EXISTS (SELECT 1 FROM cotacoes.cotacao c WHERE c.ativo_id = a.id) AS na_coleta,
        (SELECT max(f.pregao) FROM cotacoes.cotacao_fechamento f WHERE f.codigo = k.codigo) AS ultimo_pregao
 FROM codigos k
@@ -67,14 +72,14 @@ def montar_fila(ativos: list[dict], agora: datetime) -> list[dict]:
     """Opções a consultar, em ordem: sem preço nenhum, cadastro incompleto e fechamento antigo; em cada grupo, a carteira antes.
 
     Só entram opções sem preço na coleta intradiária; as que só têm o fechamento daqui continuam entrando, para o preço
-    não ficar parado. Fora da fila: opção vencida, preço já em dia e código já consultado hoje. O que a fonte não tem, ou não
+    não ficar parado. Fora da fila: opção só de operação encerrada (interessa o cadastro, não o preço), opção vencida, preço já em dia e código já consultado hoje. O que a fonte não tem, ou não
     negocia e está fora da carteira, espera alguns dias para não gastar crédito à toa.
     """
     hoje = agora.astimezone(TZ).date()
     esperado = pregao_esperado(hoje)
     fila = []
     for a in ativos:
-        if a["na_coleta"] or not _SERIE_OPCAO.match(a["codigo"]):
+        if a["na_coleta"] or a["so_encerrada"] or not _SERIE_OPCAO.match(a["codigo"]):
             continue
         if a["vencimento"] is not None and a["vencimento"] < hoje:
             continue
