@@ -10,14 +10,14 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import errors as pgerr
 from psycopg.rows import dict_row
 from starlette.concurrency import run_in_threadpool
 
-from . import b3_cotahist
+from . import b3_cotahist, darf as pagamentos_darf
 from .config import settings
 from .mais_retorno import TZ, MaisRetornoError, atualizar as atualizar_precos
 
@@ -173,20 +173,25 @@ def apurar_ir(ops: list[dict], acoes: list[dict] = (), futuros: list[dict] = ())
 DARF_MINIMA = Decimal("10")  # Lei 9.430/1996, art. 68: valor menor soma ao dos meses seguintes
 
 
-def apurar_darf(linhas: list[dict], irrf: list[dict], mes: str) -> dict:
-    """DARF de ``mes``: imposto apurado menos o IRRF das notas, mais o que ficou abaixo da DARF mínima.
+def apurar_darfs(linhas: list[dict], irrf: list[dict], mes: str, pagos: list[dict] = ()) -> dict[str, dict]:
+    """DARF de cada mês até ``mes``: imposto apurado menos o IRRF das notas, mais o que ficou abaixo da DARF mínima.
 
     linhas: saída de apurar_ir. irrf: data, regime e valor retido. IN RFB 1585/2015, arts. 63 § 8º e 65 §§ 8º-9º: o retido
     abate o imposto do mês e a sobra vai para os meses seguintes do mesmo ano. Na virada do ano a sobra é zerada: é
     compensada na declaração anual (comum) ou restituída (day trade).
+    pagos: mes e principal de cada DARF paga. O pago abate o devido do próprio mês; se faltar menos que a DARF mínima, a
+    diferença soma ao mês seguinte. O pago a mais só é informado: não abate os meses seguintes (exige pedido à Receita).
     """
     por: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
     for i in irrf:
         por[(i["data"].strftime("%Y-%m"), _cat(i["regime"]))] += Decimal(i["valor"])
     imposto = {l["mes"]: l["imposto_devido"] for l in linhas}
+    pago: dict[str, Decimal] = defaultdict(Decimal)
+    for p in pagos:
+        pago[p["mes"]] += Decimal(p["principal"])
     saldo = {c: Decimal(0) for c in CATEGORIAS}
-    acumulado, ano, d = Decimal(0), None, {}
-    for m in sorted({x for x in {*imposto, *(k[0] for k in por), mes} if x <= mes}):
+    acumulado, ano, saida = Decimal(0), None, {}
+    for m in sorted({x for x in {*imposto, *(k[0] for k in por), *pago, mes} if x <= mes}):
         if m[:4] != ano:
             ano, saldo = m[:4], {c: Decimal(0) for c in CATEGORIAS}
         resta, det = imposto.get(m, Decimal(0)), {}
@@ -196,12 +201,42 @@ def apurar_darf(linhas: list[dict], irrf: list[dict], mes: str) -> dict:
             resta -= usado
             saldo[c] = anterior + retido - usado
             det[c] = {"retido": retido, "anterior": anterior, "abatido": usado, "a_compensar": saldo[c]}
-        total = acumulado + resta
+        devido = acumulado + resta
+        total = max(devido - pago[m], Decimal(0))
         d = {"irrf": det, "irrf_abatido": sum((x["abatido"] for x in det.values()), Decimal(0)), "imposto_liquido": resta,
-             "acumulado_anterior": acumulado, "valor": total if total >= DARF_MINIMA else Decimal(0),
+             "acumulado_anterior": acumulado, "devido": devido, "pago": pago[m],
+             "pago_a_mais": max(pago[m] - devido, Decimal(0)), "valor": total if total >= DARF_MINIMA else Decimal(0),
              "acumula": total if total < DARF_MINIMA else Decimal(0)}
         acumulado = d["acumula"]
-    return d
+        saida[m] = d
+    return saida
+
+
+def apurar_darf(linhas: list[dict], irrf: list[dict], mes: str, pagos: list[dict] = ()) -> dict:
+    return apurar_darfs(linhas, irrf, mes, pagos)[mes]
+
+
+def situacao_darf(d: dict, mes: str, hoje: date) -> str | None:
+    """None = sem DARF no mês (nada devido ou abaixo do mínimo)."""
+    if d["valor"]:
+        if mes >= f"{hoje:%Y-%m}":
+            return "andamento"  # o mês não fechou: o valor ainda muda
+        return "vencida" if hoje > pagamentos_darf.vencimento(mes) else "a_pagar"
+    return "paga" if d["pago"] else None
+
+
+def resumo_darfs(darfs: dict[str, dict], pagos: list[dict], hoje: date) -> list[dict]:
+    """Meses com DARF a pagar ou paga, do mais novo para o mais antigo, com os pagamentos de cada um."""
+    saida = []
+    for m, d in sorted(darfs.items(), reverse=True):
+        if (sit := situacao_darf(d, m, hoje)) is None:
+            continue
+        ps = [p for p in pagos if p["mes"] == m]
+        saida.append({"mes": m, "vencimento": pagamentos_darf.vencimento(m), "situacao": sit,
+                      **{k: d[k] for k in ("devido", "pago", "valor", "acumula", "pago_a_mais")}, "pagamentos": ps,
+                      # valor que o painel calculava no último pagamento, se mudou desde então
+                      "calculado_antes": ps[-1]["valor_calculado"] if ps and ps[-1]["valor_calculado"] != d["devido"] else None})
+    return saida
 
 
 SQL_FECHADAS = """
@@ -302,6 +337,11 @@ def _irrf(request: Request) -> list[dict]:
         return []
 
 
+def _pagos(request: Request) -> list[dict]:
+    with request.app.state.pool.connection() as conn:
+        return pagamentos_darf.listar(conn)
+
+
 def _vazio(cat: str, saldo: dict | None) -> dict:
     p = saldo[cat]["prejuizo_a_compensar"] if saldo else Decimal(0)
     z = Decimal(0)
@@ -318,11 +358,11 @@ def ir(request: Request, mes: Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-
     acoes, pend_acoes = _acoes_ir(request)
     futuros = _futuros_ir(request)
     # meses sem operação no meio também precisam existir para o saldo de prejuízo, mas ele só muda com operação
-    linhas = apurar_ir([o for o in com if o["data_desfecho"].strftime("%Y-%m") <= mes],
-                       [a for a in acoes if a["data"].strftime("%Y-%m") <= mes],
-                       [f for f in futuros if f["data"].strftime("%Y-%m") <= mes])
-    irrf = _irrf(request)
-    darf = apurar_darf(linhas, irrf, mes)
+    todas = apurar_ir(com, acoes, futuros)
+    linhas = [l for l in todas if l["mes"] <= mes]  # um mês só depende dos anteriores
+    irrf, pagos, hoje = _irrf(request), _pagos(request), datetime.now(TZ).date()
+    darfs = apurar_darfs(todas, irrf, max(mes, f"{hoje:%Y-%m}"), pagos)
+    darf = darfs[mes] if mes in darfs else apurar_darf(linhas, irrf, mes, pagos)
     atual = next((l for l in linhas if l["mes"] == mes), None)
     if atual is None:
         saldo = linhas[-1]["categorias"] if linhas else None
@@ -332,18 +372,47 @@ def ir(request: Request, mes: Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-
     pend = [o for o in sem if o["data_desfecho"].strftime("%Y-%m") == mes]
     acoes_mes = [a for a in acoes if a["data"].strftime("%Y-%m") == mes]
     pend_acoes_mes = [a for a in pend_acoes if a["data"].strftime("%Y-%m") == mes]
-    ano, m = int(mes[:4]), int(mes[5:])
-    vence = f"{ano + (m == 12)}-{(m % 12) + 1:02d}"
     return {**atual, "operacoes": ops_mes, "sem_resultado": pend, "vendas_acoes": acoes_mes,
             "futuros": [f for f in futuros if f["data"].strftime("%Y-%m") == mes],
             "acoes_pendentes": pend_acoes_mes, "irrf": [i for i in irrf if i["data"].strftime("%Y-%m") == mes],
-            "darf": {**darf, "codigo": 6015, "competencia": mes,
-            "vencimento": f"último dia útil de {vence}"},
+            "darf": {**darf, "codigo": pagamentos_darf.CODIGO, "competencia": mes,
+                     "vencimento": pagamentos_darf.vencimento(mes), "situacao": situacao_darf(darf, mes, hoje)},
+            "darfs": resumo_darfs(darfs, pagos, hoje),
             "aviso": "Estimativa (IN RFB 1585/2015). Ações, opções e minicontratos somam e compensam prejuízo "
                      "entre si: comum 15% (art. 64), day trade 20% só com day trade (art. 65). Lucro com ações comuns é isento se as vendas "
                      "de ações no mês não passam de R$ 20 mil (art. 59); opções não têm isenção. Venda de ações por "
                      "exercício conta no limite, mas o resultado fica na opção. IRRF: só o das notas importadas; a "
                      "sobra vale até dezembro e depois vai para a declaração anual. DARF abaixo de R$ 10 soma ao mês seguinte."}
+
+
+@router.post("/darf/comprovante")
+def darf_comprovante(req: pagamentos_darf.ComprovanteIn):
+    """Lê o comprovante em PDF e devolve os campos para conferência. Não grava nada."""
+    return pagamentos_darf.ler_pdf(req)
+
+
+@router.post("/darf/pagamentos", status_code=201)
+def darf_registrar(req: pagamentos_darf.PagamentoIn, request: Request):
+    """Registra o pagamento junto com o valor calculado agora para o mês."""
+    pagamentos_darf.conferir(req, datetime.now(TZ).date())
+    linhas = apurar_ir(_fechadas(request)[0], _acoes_ir(request)[0], _futuros_ir(request))
+    devido = apurar_darf(linhas, _irrf(request), req.competencia, _pagos(request))["devido"]
+    with request.app.state.write_pool.connection() as conn:
+        return pagamentos_darf.registrar(conn, req, devido)
+
+
+@router.delete("/darf/pagamentos/{id_}")
+def darf_excluir(id_: int, request: Request):
+    with request.app.state.write_pool.connection() as conn:
+        pagamentos_darf.excluir(conn, id_)
+    return {"id": id_}
+
+
+@router.get("/darf/pagamentos/{id_}/comprovante")
+def darf_pdf(id_: int, request: Request):
+    with request.app.state.pool.connection() as conn:
+        pdf = pagamentos_darf.comprovante(conn, id_)
+    return Response(pdf, media_type="application/pdf", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/historico")

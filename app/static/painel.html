@@ -44,7 +44,9 @@ label{color:var(--mut);font-size:12px}
 .nop [data-acao],.nop [data-fech]{width:100%;margin-bottom:8px}.nop .cp{display:flex;gap:8px}.nop .cp label{flex:1;min-width:0}.nop .cp input,.nop .cp select{display:block;width:100%;margin-top:3px}.nop [hidden]{display:none}
 .nop .av{color:var(--warn);font-size:12px;margin-top:8px}.nop .conf{display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--bd);color:var(--fg);font-size:13px;cursor:pointer}
 .nres{margin:12px 0}.nres>div{background:var(--row)}
-#mngravar:disabled{opacity:.45;cursor:default}
+.tdarf [data-dreg]{margin-left:12px}
+.fdarf{display:grid;grid-template-columns:1fr 1fr;gap:12px}.fdarf .tudo{grid-column:1/-1;margin:0}.fdarf label{margin:0!important;min-width:0}.fdarf input{display:block;width:100%;margin-top:4px;font-size:14px;padding:8px 10px;border-radius:8px}.fdarf button{padding:9px}.fdarf p{font-size:12px}
+#dgravar:disabled,#mngravar:disabled{opacity:.45;cursor:default}
 .ntabs{display:flex;gap:6px;margin-bottom:14px}.ntabs button{font:inherit;font-size:13px;font-weight:500;padding:6px 14px;border:1px solid var(--bd);border-radius:8px;background:var(--row);color:var(--mut);cursor:pointer}.ntabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .nfil{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}.nfil label{flex:0 1 220px}.nfil select,.nfil input{display:block;width:100%;margin-top:4px;font-size:14px;padding:8px 10px;border-radius:8px}
 .npag{display:flex;justify-content:center;align-items:center;gap:14px;margin-top:12px;font-size:13px}.npag button:disabled{opacity:.4;cursor:default}
@@ -60,6 +62,7 @@ label{color:var(--mut);font-size:12px}
 body{padding:10px}section{padding:10px;border-radius:12px}
 .topo h1,.tb .rot{display:none}.tb{height:44px;min-width:44px}#burger{display:flex;flex:1;width:auto;min-width:0;height:44px;margin:0}#atual{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tinfo{margin:6px 2px 10px}nav{display:none;flex-direction:column;width:100%}nav.open{display:flex}nav button{text-align:left;padding:9px 12px}nav button span{display:inline;margin-left:8px}
 .card{display:inline-block;vertical-align:top;width:47%;min-width:0;min-height:92px;margin:0 2% 10px 0;padding:10px 12px}
+.tdarf [data-dreg]{display:block;margin:4px 0 0}
 .card b{font-size:17px}h3,.scroll,.aviso,.gr,p,h4{clear:both}
 th,td{padding:8px 9px}.mbox{padding:12px}
 .moverlay{padding:10px 8px}.mbox{box-sizing:border-box;max-width:100%}.mbox form{margin:8px 0 12px!important}.mbox label{display:block;margin:0 0 8px}.mbox label input,.mbox label select{display:block;width:100%;box-sizing:border-box;margin-top:3px;font-size:16px}.mbox form>button.go{width:100%;padding:8px}.mbox .mtop h3{font-size:15px}
@@ -234,10 +237,46 @@ async function abertas(){const d=await api('abertas');
  $('#fAtivo').onchange=e=>{fAtivo=e.target.value;abertas();};}
 // Day trade de futuros: preços em pontos, resultado em reais já sem as taxas
 const tabFuturos=(ls,extra)=>`<div class="scroll"><table><tr><th>Contrato</th><th>Data</th><th>Qtd</th><th>Compra (pts)</th><th>Venda (pts)</th><th>Bruto</th><th>Taxas</th><th>Resultado</th>${extra?'<th></th>':''}</tr>${ls.map(x=>`<tr class="${x.cancelado_em?'mut':''}"><td>${esc(x.contrato)}</td><td>${esc(x.data)}</td><td>${num(x.quantidade)}</td><td>${num(x.preco_compra)}</td><td>${num(x.preco_venda)}</td><td>${val(x.resultado_bruto)}</td><td>${brl(x.taxas)}</td><td>${val(+x.resultado_bruto-x.taxas)}</td>${extra?`<td>${extra(x)}</td>`:''}</tr>`).join('')}</table></div>`;
+// DARF: 'andamento' = mês ainda aberto; o pago a mais não abate os meses seguintes
+const SIT={paga:['pos','Paga'],a_pagar:['','A pagar'],vencida:['neg','Vencida'],andamento:['mut','Mês em andamento']};
+function cardDarf(x){const sit=x.situacao,v=dbr(x.vencimento);
+ if(sit==='paga')return `<div class="card">DARF ${x.codigo}<b><span class="pos">Paga</span></b>${brl(x.pago)}</div>`;
+ const sub=sit==='vencida'?`<span class="neg">venceu em ${v}</span>`:sit?`vence em ${v}`:+x.acumula?`${brl(x.acumula)} soma ao próximo mês (mínimo R$ 10)`:'';
+ return `<div class="card">DARF ${x.codigo} ${+x.pago?'faltando':'a pagar'}<b>${brl(x.valor)}</b>${sub}</div>`;}
+function tabDarfs(ls){if(!ls.length)return '';
+ const dif=x=>[+x.pago&&+x.valor?`<span class="neg">faltam ${brl(x.valor)}</span>`:'',+x.pago&&+x.acumula?`${brl(x.acumula)} soma ao próximo mês`:'',+x.pago_a_mais?`<span style="color:var(--warn)">pago a mais ${brl(x.pago_a_mais)}</span>`:'',x.calculado_antes!=null?`<span class="mut">cálculo era ${brl(x.calculado_antes)}</span>`:''].filter(Boolean).map(t=>'<br><small>'+t+'</small>').join('');
+ const pg=p=>`<div>${brl(+p.principal+ +p.multa+ +p.juros)} <span class="mut">em ${dbr(p.data_pagamento)}</span>${p.tem_comprovante?` <button class="go" style="background:none;border:0;padding:2px 4px" title="Baixar comprovante" aria-label="Baixar comprovante" data-dpdf="${p.id}">📎</button>`:''} <button class="go" style="background:none;border:0;padding:2px 4px" title="Excluir pagamento" aria-label="Excluir pagamento" data-ddel="${p.id}">🗑️</button></div>`;
+ return `<h3>DARFs</h3><div class="scroll"><table class="tdarf"><tr><th>Mês</th><th class="l">Situação</th><th>Devido</th><th>Vencimento</th><th>Pago</th></tr>${ls.map(x=>`<tr><td>${rotuloMes(x.mes)}</td><td class="l"><span class="${SIT[x.situacao][0]}">${SIT[x.situacao][1]}</span>${['a_pagar','vencida'].includes(x.situacao)?`<button class="go" data-dreg="${x.mes}">Registrar pagamento</button>`:''}${dif(x)}</td><td>${brl(x.devido)}</td><td>${dbr(x.vencimento)}</td><td>${x.pagamentos.map(pg).join('')||'—'}</td></tr>`).join('')}</table></div>`;}
+function ligarDarfs(ls,mes){const R='#ir ',volta=()=>ir(mes);
+ document.querySelectorAll(R+'[data-dreg]').forEach(b=>b.onclick=()=>modalDarf(ls.find(x=>x.mes===b.dataset.dreg),volta));
+ document.querySelectorAll(R+'[data-ddel]').forEach(b=>b.onclick=async()=>{if(!confirm('Excluir este pagamento e o comprovante dele? Não dá para desfazer.'))return;try{await del('darf/pagamentos/'+b.dataset.ddel);await volta();}catch(e){alert(e.message);}});
+ document.querySelectorAll(R+'[data-dpdf]').forEach(b=>b.onclick=async()=>{const x=ls.find(x=>x.pagamentos.some(p=>p.id==b.dataset.dpdf));
+  try{const r=await fetch('/painel/api/darf/pagamentos/'+b.dataset.dpdf+'/comprovante',{headers:{Authorization:'Bearer '+tok}});if(!r.ok)throw new Error('erro '+r.status);
+   const u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download='darf-'+x.mes+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);}catch(e){alert(e.message);}});}
+function modalDarf(x,volta){fecharModal();const d=document.createElement('div');d.id='modal';d.className='moverlay';const n='type="number" step="0.01"';
+ d.innerHTML=`<div class="mbox" style="max-width:440px"><div class="mtop"><h3 style="margin:0">Registrar pagamento</h3><button class="go" title="Fechar" aria-label="Fechar" id="mfechar">✖️</button></div>
+ <form id="fdarf" class="fdarf"><label class="tudo">Comprovante em PDF (opcional)<input type="file" name="pdf" accept=".pdf,application/pdf"></label><p id="dmsg" class="tudo mut" role="status" hidden></p>
+ <label>Mês de apuração<input type="month" name="competencia" value="${x.mes}" required></label><label>Data do pagamento<input type="date" name="data_pagamento" value="${hoje()}" required></label>
+ <label class="tudo">Principal<input ${n} min="0.01" name="principal" value="${Number(x.valor).toFixed(2)}" required></label>
+ <label>Multa<input ${n} min="0" name="multa" value="0.00"></label><label>Juros<input ${n} min="0" name="juros" value="0.00"></label>
+ <button class="go tudo" id="dgravar">Gravar</button></form></div>`;
+ document.body.appendChild(d);$('#mfechar').onclick=fecharModal;d.onclick=e=>{if(e.target===d)fecharModal();};
+ const f=$('#fdarf'),F=f.elements,b=$('#dgravar'),m=$('#dmsg'),msg=(t,c)=>{m.hidden=!t;m.className='tudo '+c;m.textContent=t;};let pdf=null,vez=0;
+ F.pdf.onchange=async()=>{const a=F.pdf.files[0],eu=++vez;pdf=null;msg('','');if(!a){b.disabled=false;return;}
+  b.disabled=true;msg('Lendo…','mut');
+  try{if(a.size>700*1024){F.pdf.value='';throw new Error('comprovante maior que 700 KB');}
+   const lido=await lerBase64(a);if(eu!==vez)return;pdf=lido;
+   const r=await post('darf/comprovante',{pdf_base64:lido});if(eu!==vez)return;
+   F.competencia.value=r.competencia;F.data_pagamento.value=r.data_pagamento;for(const k of['principal','multa','juros'])F[k].value=Number(r[k]).toFixed(2);msg('Campos preenchidos pelo comprovante. Confira e grave.','pos');
+  }catch(e){if(eu===vez)msg(e.message,'neg');}finally{if(eu===vez)b.disabled=false;}};
+ f.onsubmit=async ev=>{ev.preventDefault();b.disabled=true;
+  try{await post('darf/pagamentos',{competencia:F.competencia.value,data_pagamento:F.data_pagamento.value,principal:F.principal.value,multa:F.multa.value||'0',juros:F.juros.value||'0',pdf_base64:pdf});fecharModal();await volta();}
+  catch(e){msg(e.message,'neg');b.disabled=false;}};}
 async function ir(mes){const d=await api('ir'+(mes?'?mes='+mes:''));const m=d.mes;
  let h=`<p>Mês: <input type="month" id="mes" value="${m}"> </p>
  <div class="card">Resultado do mês<b>${val(d.resultado_mes)}</b></div><div class="card">Imposto apurado<b>${brl(d.imposto_devido)}</b></div><div class="card">IRRF abatido<b>${brl(d.darf.irrf_abatido)}</b></div>
- <div class="card">DARF ${d.darf.codigo} a pagar<b>${brl(d.darf.valor)}</b>${+d.darf.valor?esc(d.darf.vencimento):+d.darf.acumula?`${brl(d.darf.acumula)} soma ao próximo mês (mínimo R$ 10)`:''}</div>
+ ${cardDarf(d.darf)}
+ ${tabDarfs(d.darfs)}
  <div class="scroll"><table><tr><th>Categoria</th><th>Resultado</th><th>Prejuízo anterior</th><th>Compensado</th><th>Base</th><th>Alíq.</th><th>Imposto</th><th>Prejuízo a levar</th></tr>`;
  for(const[c,n]of[['swing','Swing trade'],['day','Day trade']]){const x=d.categorias[c];
   h+=`<tr><td>${n}</td><td>${val(x.resultado)}</td><td>${brl(x.prejuizo_anterior)}</td><td>${brl(x.prejuizo_compensado)}</td><td>${brl(x.base_calculo)}</td><td>${x.aliquota*100}%</td><td><b>${brl(x.imposto)}</b></td><td>${brl(x.prejuizo_a_compensar)}</td></tr>`;
@@ -257,7 +296,7 @@ async function ir(mes){const d=await api('ir'+(mes?'?mes='+mes:''));const m=d.me
  if(d.futuros.length)h+='<h3>Minicontratos no mês (day trade)</h3>'+tabFuturos(d.futuros);
  if(d.acoes_pendentes.length)h+=`<p class="aviso">Ações fora do cálculo: ${d.acoes_pendentes.map(a=>esc(a.ativo)+' '+esc(a.data)+' ('+esc(a.motivo)+')').join('; ')}.</p>`;
  if(d.sem_resultado.length)h+=`<p class="aviso">${d.sem_resultado.length} operação(ões) sem resultado tributável calculado (exercício de PUT vendida ou dado a revisar): ${d.sem_resultado.map(o=>esc(o.serie)+' #'+o.id).join(', ')}.</p>`;
- $('#ir').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;$('#mes').onchange=e=>e.target.value&&ir(e.target.value).catch(x=>$('#ir').innerHTML=esc(x.message));}
+ $('#ir').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;ligarDarfs(d.darfs,m);$('#mes').onchange=e=>e.target.value&&ir(e.target.value).catch(x=>$('#ir').innerHTML=esc(x.message));}
 // Opções encerradas + renda fixa líquida, sem ações. Meses fechados usam o capital gravado no mês; o atual, o de agora.
 function opcoesRF(meses,ps,gravados,pr,capital){const at=hoje().slice(0,7),N=v=>Number(v||0),pj=ps.rf_projecao;
  const ate=(l,k,m)=>l.reduce((t,x)=>x.mes<=m?t+N(x[k]):t,0);

@@ -81,3 +81,9 @@ histórico das operações por mês). Os dados vêm de `/painel/api/{abertas,ir,
 `PAINEL_TOKEN` (distinto de `API_TOKEN`; vazio = painel desativado). O IR é estimativa: swing 15%, day trade 20%,
 lucro com ações comuns isento até R$ 20 mil em vendas no mês, prejuízo compensa só na mesma categoria, DARF 6015 com o
 IRRF das notas importadas abatido e mínimo de R$ 10.
+
+**Pagamento da DARF.** Na aba Imposto de renda, "Registrar pagamento" liga a DARF paga ao mês de apuração. O comprovante em
+PDF (até 700 KB) é opcional: se for o do Santander, preenche os campos. O valor calculado no momento do registro fica
+guardado; se uma nota ou correção mudar o mês depois, a tela mostra quanto falta ou quanto foi pago a mais. Diferença menor
+que R$ 10 soma ao mês seguinte; pagamento a mais não é abatido. Requer `sql/018`; sem ela, o IR abre normalmente, mas o
+registro falha. O comprovante tem dados pessoais e fica só no banco, na tabela `darf_pagamento`.
