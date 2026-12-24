@@ -56,11 +56,14 @@ o fechamento em `cotacao_fechamento`. Só consulta opções sem preço na coleta
 séries só de operações encerradas ficam de fora. Começa pelas que não têm preço nenhum; as que só têm o fechamento gravado
 aqui seguem sendo atualizadas. Em cada grupo, primeiro o que está em carteira.
 
-**Strike e vencimento (B3).** Quando falta algum em `ativo`, inclusive de operações já encerradas, o painel mostra o botão
-"Sem strike/vencimento", com o pregão do arquivo a baixar. A pessoa baixa o arquivo de cotações históricas (COTAHIST) no
-site da B3 e envia ali. **Não automatize esse download: a página da B3 veda coleta automatizada.** O envio só preenche o que
+**Strike e vencimento (B3).** Antes dos preços, a rotina diária baixa arquivos de cotações históricas (COTAHIST) e completa o
+que falta em `ativo`, sem limite de idade da operação: para série aberta, procura nos últimos 5 pregões; para operação
+encerrada, ou aberta que não apareceu neles, usa o pregão da própria operação. O que ela não achar fica no botão "Sem
+strike/vencimento" do painel, com o pregão do arquivo a baixar no site da B3 e enviar ali. Nos dois casos, só preenche o que
 está vazio e só aceita pregão a até 30 dias da operação, porque a B3 reutiliza os códigos. O arquivo do dia traz apenas as
 séries negociadas nele. A B3 ajusta o strike quando o ativo-objeto paga proventos; um strike já preenchido não acompanha.
+Atenção: a página de cotações históricas da B3 veda coleta automatizada; o download foi mantido por decisão do dono do
+projeto. Falha na B3 não impede a busca de preços.
 
 A API executa a rotina sozinha todo dia às 12:00 de São Paulo (`MAIS_RETORNO_HORARIO`), qualquer que seja o fuso do
 servidor. Se estiver fora do ar nesse horário, executa ao voltar, no mesmo dia. `rotina_execucao` garante uma execução por

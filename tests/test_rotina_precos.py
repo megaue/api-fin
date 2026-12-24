@@ -28,3 +28,20 @@ def test_uma_vez_por_dia_e_volta_no_dia_seguinte(monkeypatch):
 def test_outro_worker_ja_reservou(monkeypatch):
     feitos = preparar(monkeypatch, livre=False)
     assert rp.verificar(None, datetime(2026, 12, 23, 12, 0, tzinfo=rp.TZ), None) == date(2026, 12, 23) and feitos == []
+
+
+def test_falha_na_b3_nao_impede_os_precos(monkeypatch):
+    gravado = []
+
+    class Cursor:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, sql, params): gravado.append(params[0].obj)
+        def cursor(self): return self
+
+    def b3_fora(conectar, dia):
+        raise rp.B3Error("a B3 respondeu HTTP 500")
+    monkeypatch.setattr(rp, "completar_pela_b3", b3_fora)
+    monkeypatch.setattr(rp, "atualizar", lambda c: {"atualizados": ["PETRA380"], "erros": []})
+    rp.executar(Cursor, date(2026, 12, 24))
+    assert gravado == [{"atualizados": ["PETRA380"], "erros": ["a B3 respondeu HTTP 500"], "cadastro_completado": []}]
