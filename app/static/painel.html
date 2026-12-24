@@ -188,6 +188,7 @@ async function dash(){const [h,ab,ps,ex]=await Promise.all([api('historico'),api
  let rent={meses:[],tabela_ausente:false};
  try{await post('rentabilidade',{patrimonio:patrimonio.toFixed(2),capital:capital.toFixed(2),realizado:realizado.toFixed(2),nao_realizado:naoReal.toFixed(2)});}catch(e){}
  try{rent=await api('rentabilidade');}catch(e){}
+ const orf=opcoesRF(meses,ps,rent.meses,pr,capital);
  const naoAloc=ex.ativos.reduce((x,a)=>x+(N(a.livres)-N(a.descobertas))*N(a.preco_atual),0),baseAc=N(ta.valor_atual),naoAlocPct=baseAc>0?naoAloc/baseAc*100:null;
  const cardNA=`<div class="card${naoAloc<-0.005?' alerta':''}">Ações não alocadas (sem call vendida)<b><span class="${naoAloc>0.005?'neg':''}">${brl(naoAloc)}</span> <span class="${naoAloc>0.005?'neg':''}" style="font-size:14px">${naoAlocPct==null?'':'('+num(naoAlocPct)+'%)'}</span></b></div>`;
  const c=(l,b)=>`<div class="card">${l}<b>${b}</b></div>`;
@@ -198,6 +199,7 @@ async function dash(){const [h,ab,ps,ex]=await Promise.all([api('historico'),api
  <h3>Operações com opções</h3>
  ${c('Abertas — simples',simples)}${c('Abertas — estratégias',ests)}${c('Encerradas (com resultado apurado)',fech.length)}${c('Encerradas no mês',(meses.find(m=>m.mes===mesAtual)||{operacoes:[]}).operacoes.length)}${c('Taxa de acerto',taxa==null?'—':taxa.toLocaleString('pt-BR',{maximumFractionDigits:1})+'%')}${c('Resultado do mês (encerradas)',val(opMes))}
  <h3>Resultado mensal das opções encerradas</h3>${pr.serie.length?'<p class="aviso">Barras: resultado do mês (eixo esquerdo). Linha azul: acumulado (eixo direito, escala própria).'+(pr.total?' Em amarelo tracejado: projeção das operações abertas, 70% do objetivo no mês do vencimento (vencidas ainda abertas entram no mês atual). Total projetado: '+brl(pr.total)+'.':'')+'</p>'+graficoMensal(pr.serie):'<p class="mut">Sem operações encerradas.</p>'}
+ <h3>Rentabilidade de opções + renda fixa (mês a mês)</h3>${orf.real.length?`<p class="aviso">Retorno acumulado das opções encerradas e da renda fixa líquida, sem ações, sobre o mesmo capital investido do gráfico de evolução. Realizado: opções ${brl(orf.op)} + renda fixa ${brl(orf.rf)} = ${brl(orf.op+orf.rf)}.${orf.proj.length?` Em amarelo tracejado: projeção até o último vencimento. Soma ${brl(orf.opProj)} das opções abertas (70% do objetivo no mês do vencimento) e ${brl(orf.rfProj)} da renda fixa (ritmo médio dos ganhos já lançados, sobre o saldo atual).`:''}${ps.rf_projecao.sem_projecao.length?` Renda fixa sem projeção, por falta de histórico de ganhos: ${ps.rf_projecao.sem_projecao.map(esc).join(', ')}.`:''}</p>`+graficoRent(orf.real,orf.proj,'Rentabilidade de opções e renda fixa'):'<p class="mut">Sem capital investido para calcular.</p>'}
  <h3>Exposição</h3>
  ${c('Capital disponível',brl(v.capital_disponivel))}${c('Notional das puts vendidas',`<span class="${+v.notional_puts>0?'neg':''}">${brl(v.notional_puts)}</span>`)}${c('Uso do capital',`<span class="${st[0]}">${v.uso_pct==null?'—':num(v.uso_pct)+'%'}</span>`)}${c('Diferença (capital − notional)',`<span class="${cls(N(v.diferenca))}">${brl(v.diferenca)}</span>`)}${c('Risco máx. das estratégias',brl(t.risco_maximo_estrategias))}${cardNA}${c('Calls descobertas',`<span class="${N(t.descobertas)>0?'neg':''}">${num(t.descobertas)}</span>`)}
  <p class="${st[0]}"><b>${st[1]}</b>${ex.sem_vinculo.length?` · <span class="neg">${ex.sem_vinculo.length} operação(ões) sem ativo vinculado</span>`:''}${v.ativos_sem_cotacao.length?` · <span class="neg">sem cotação: ${v.ativos_sem_cotacao.map(esc).join(', ')}</span>`:''}</p>
@@ -256,20 +258,35 @@ async function ir(mes){const d=await api('ir'+(mes?'?mes='+mes:''));const m=d.me
  if(d.acoes_pendentes.length)h+=`<p class="aviso">Ações fora do cálculo: ${d.acoes_pendentes.map(a=>esc(a.ativo)+' '+esc(a.data)+' ('+esc(a.motivo)+')').join('; ')}.</p>`;
  if(d.sem_resultado.length)h+=`<p class="aviso">${d.sem_resultado.length} operação(ões) sem resultado tributável calculado (exercício de PUT vendida ou dado a revisar): ${d.sem_resultado.map(o=>esc(o.serie)+' #'+o.id).join(', ')}.</p>`;
  $('#ir').innerHTML=h+`<p class="aviso">${esc(d.aviso)}</p>`;$('#mes').onchange=e=>e.target.value&&ir(e.target.value).catch(x=>$('#ir').innerHTML=esc(x.message));}
-function graficoRent(d,pj=[]){
+// Opções encerradas + renda fixa líquida, sem ações. Meses fechados usam o capital gravado no mês; o atual, o de agora.
+function opcoesRF(meses,ps,gravados,pr,capital){const at=hoje().slice(0,7),N=v=>Number(v||0),pj=ps.rf_projecao;
+ const ate=(l,k,m)=>l.reduce((t,x)=>x.mes<=m?t+N(x[k]):t,0);
+ const caps=[...gravados.filter(x=>x.mes<at).map(x=>[x.mes,N(x.capital)]),[at,capital]].filter(x=>x[1]>0);
+ const real=caps.map(([mes,cap])=>{const o=ate(meses,'resultado_mes',mes),r=ate(ps.rf_mensal,'liquido',mes);
+  return {mes,retorno_pct:(o+r)/cap*100,resultado_total:o+r,det:`opções ${brl(o)} · renda fixa ${brl(r)}`};});
+ const op=ate(meses,'resultado_mes',at),rf=ate(ps.rf_mensal,'liquido',at),proj=[];let opProj=0,rfProj=0;
+ if(capital>0&&(pr.total||N(pj.ate_fim_mes))){const fim=pr.serie.reduce((f,x)=>x.proj&&x.mes>f?x.mes:f,at);let [a,m]=at.split('-').map(Number);
+  for(let mes=at;mes<=fim;){const o=N((pr.serie.find(x=>x.mes===mes)||{}).proj),r=mes===at?N(pj.ate_fim_mes):N(pj.por_dia)*new Date(a,m,0).getDate();
+   opProj+=o;rfProj+=r;const tot=op+rf+opProj+rfProj;
+   proj.push({mes,retorno_pct:tot/capital*100,resultado_total:tot,det:`no mês: opções +${brl(o)} · renda fixa +${brl(r)}`});
+   if(++m>12){m=1;a++;}mes=a+'-'+String(m).padStart(2,'0');}}
+ return {real,proj,op,rf,opProj,rfProj};}
+function graficoRent(d,pj=[],rotulo='Evolução da rentabilidade'){
  const futuros=pj.filter(x=>!d.some(r=>r.mes===x.mes)).map(x=>x.mes),todos=[...d.map(x=>x.mes),...futuros],n=Math.max(1,todos.length);
  const W=Math.max(640,n*90+170),H=260,pl=70,pr=30,pb=30,pt=24,iw=W-pl-pr,ih=H-pt-pb;
  const vs=[...d.map(x=>+x.retorno_pct||0),...pj.map(x=>+x.retorno_pct||0)],lo=Math.min(0,...vs),hi=Math.max(0,...vs),a=hi===lo?-1:lo,b2=hi===lo?1:hi;
  const y=v=>pt+ih*(b2-v)/(b2-a),T='font-size="10" fill="var(--mut)"',f=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:2})+'%',X=m=>pl+(todos.indexOf(m)+.5)*iw/n;
- let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px" role="img" aria-label="Evolução da rentabilidade">`;
+ let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px" role="img" aria-label="${rotulo}">`;
  for(let i=0;i<=4;i++){const v=a+(b2-a)*i/4;s+=`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--bd)" stroke-dasharray="${Math.abs(v)<1e-9?'0':'3 4'}"/><text x="${pl-6}" y="${y(v)+3}" text-anchor="end" ${T}>${f(v)}</text>`;}
+ // no mês com os dois pontos, o rótulo do maior fica em cima
+ const projAcima=m=>{const r=d.find(x=>x.mes===m),p=pj.find(x=>x.mes===m);return !!r&&!!p&&+p.retorno_pct>+r.retorno_pct;};
  const pts=[];let pt_='';
  d.forEach(x=>{const cx=X(x.mes),v=+x.retorno_pct||0;pts.push(cx+','+y(v));
-  pt_+=`<circle cx="${cx}" cy="${y(v)}" r="4" fill="var(--${v>=0?'pos':'neg'})"><title>${x.mes}: ${f(v)} · resultado ${brl(x.resultado_total)} · patrimônio ${brl(x.patrimonio)}</title></circle><text x="${cx}" y="${y(v)-9}" text-anchor="middle" font-size="10" fill="var(--${v>=0?'pos':'neg'})">${f(v)}</text><text x="${cx}" y="${H-10}" text-anchor="middle" ${T}>${x.mes.slice(5)}/${x.mes.slice(2,4)}</text>`;});
+  pt_+=`<circle cx="${cx}" cy="${y(v)}" r="4" fill="var(--${v>=0?'pos':'neg'})"><title>${x.mes}: ${f(v)} · resultado ${brl(x.resultado_total)} · ${x.det||'patrimônio '+brl(x.patrimonio)}</title></circle><text x="${cx}" y="${y(v)+(projAcima(x.mes)?15:-9)}" text-anchor="middle" font-size="10" fill="var(--${v>=0?'pos':'neg'})">${f(v)}</text><text x="${cx}" y="${H-10}" text-anchor="middle" ${T}>${x.mes.slice(5)}/${x.mes.slice(2,4)}</text>`;});
  s+=`<polyline points="${pts.join(' ')}" fill="none" stroke="var(--acc)" stroke-width="2"/>`;
  if(pj.length){const pp=pts.length?[pts[pts.length-1]]:[];let pl_='';
   pj.forEach(x=>{const cx=X(x.mes),v=+x.retorno_pct||0,fut=futuros.includes(x.mes);pp.push(cx+','+y(v));
-   pl_+=`<circle cx="${cx}" cy="${y(v)}" r="4" fill="var(--warn)"><title>${x.mes} (projeção): ${f(v)} · resultado ${brl(x.resultado_total)}${x.proj?' · vencimentos no mês: +'+brl(x.proj):''}</title></circle><text x="${cx}" y="${y(v)+(fut?-9:15)}" text-anchor="middle" font-size="10" fill="var(--warn)">${f(v)}</text>${fut?`<text x="${cx}" y="${H-10}" text-anchor="middle" font-size="10" fill="var(--warn)">${x.mes.slice(5)}/${x.mes.slice(2,4)}</text>`:''}`;});
+   pl_+=`<circle cx="${cx}" cy="${y(v)}" r="4" fill="var(--warn)"><title>${x.mes} (projeção): ${f(v)} · resultado ${brl(x.resultado_total)}${x.det?' · '+x.det:x.proj?' · vencimentos no mês: +'+brl(x.proj):''}</title></circle><text x="${cx}" y="${y(v)+(fut||projAcima(x.mes)?-9:15)}" text-anchor="middle" font-size="10" fill="var(--warn)">${f(v)}</text>${fut?`<text x="${cx}" y="${H-10}" text-anchor="middle" font-size="10" fill="var(--warn)">${x.mes.slice(5)}/${x.mes.slice(2,4)}</text>`:''}`;});
   s+=`<polyline points="${pp.join(' ')}" fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="6 4"/>`+pl_;}
  s+=pt_+'</svg>';
  return '<div class="gr">'+s+'</div>';}
