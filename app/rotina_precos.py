@@ -1,10 +1,11 @@
-"""Agendador da atualização diária de preços (mais_retorno.atualizar), dentro da própria API."""
+"""Agendador diário, dentro da própria API: strike e vencimento pela B3 e depois preços pela Mais Retorno."""
 import logging
 import threading
 from datetime import date, datetime
 
 from psycopg.types.json import Jsonb
 
+from .b3_cotahist import B3Error, completar_pela_b3
 from .config import settings
 from .mais_retorno import TZ, atualizar
 
@@ -23,15 +24,23 @@ def reservar(conectar, dia: date) -> bool:
 
 
 def executar(conectar, dia: date) -> None:
+    completados, erros = [], []
+    try:  # antes dos preços: o cadastro completo tira as séries vencidas da fila. Falha aqui não impede os preços
+        completados = completar_pela_b3(conectar, dia)
+    except Exception as e:
+        log.warning("b3_cadastro_falhou dia=%s motivo=%s", dia, e, exc_info=not isinstance(e, B3Error))
+        erros.append(str(e) if isinstance(e, B3Error) else f"{type(e).__name__}: {e}")
     try:
         res = atualizar(conectar)
     except Exception as e:  # a thread não pode morrer; a rotina volta no dia seguinte
         log.exception("rotina_precos_falhou dia=%s", dia)
         res = {"erros": [f"{type(e).__name__}: {e}"]}
+    res |= {"cadastro_completado": completados, "erros": erros + res["erros"]}
     with conectar() as conn, conn.cursor() as cur:
         cur.execute("UPDATE cotacoes.rotina_execucao SET terminado_em = now(), resultado = %s WHERE rotina = %s AND dia = %s",
                     (Jsonb(res), ROTINA, dia))
-    log.info("rotina_precos_terminada dia=%s atualizados=%d erros=%s", dia, len(res.get("atualizados", [])), res["erros"])
+    log.info("rotina_precos_terminada dia=%s atualizados=%d cadastros=%d erros=%s", dia,
+             len(res.get("atualizados", [])), len(completados), res["erros"])
 
 
 def verificar(conectar, agora: datetime, ultimo: date | None) -> date | None:

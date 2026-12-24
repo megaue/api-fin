@@ -1,15 +1,22 @@
-"""Strike e vencimento das opções a partir do arquivo de cotações da B3 (COTAHIST) enviado pelo painel.
+"""Strike e vencimento das opções a partir do arquivo de cotações da B3 (COTAHIST).
 
-O download é feito pela pessoa, no navegador: a página da B3 veda coleta automatizada. Não baixar o arquivo por código.
+A rotina diária baixa os arquivos; o que ela não achar é completado pelo arquivo enviado no painel. A página de cotações
+históricas da B3 veda coleta automatizada: o download foi mantido por decisão do dono do projeto (24/12/2026).
 """
 import io
 import zipfile
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from functools import cache
+
+import httpx
 
 from .mais_retorno import incompletos, ler_ativos, pregao_esperado
 
+URL = "https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_D{:%d%m%Y}.ZIP"
+MAX_PREGOES = 5           # o arquivo do dia só traz as séries negociadas nele; a busca volta alguns pregões
+MAX_DIAS_BUSCA = 12       # dias corridos: limite ao voltar por fins de semana e feriados
 MAX_UPLOAD = 120 * 1024 * 1024
 MAX_DIAS = 30             # a B3 reutiliza o código em outros anos: o pregão tem de ser próximo da operação
 _OPCOES = {b"070", b"080"}  # tipo de mercado: opções de compra e de venda
@@ -70,6 +77,34 @@ def ler_arquivo(bruto: bytes, referencias: dict[str, date]) -> tuple[date, dict[
         raise B3Error("não foi possível abrir o ZIP") from e
 
 
+def baixar(cliente: httpx.Client, pregao: date) -> bytes | None:
+    """ZIP do pregão; None se não há arquivo (feriado ou ainda não publicado)."""
+    try:
+        r = cliente.get(URL.format(pregao))
+    except httpx.HTTPError as e:
+        raise B3Error(f"sem resposta da B3 ({type(e).__name__})") from e
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200:
+        raise B3Error(f"a B3 respondeu HTTP {r.status_code}")
+    return r.content
+
+
+def procurar(baixar_dia, referencias: dict[str, date], hoje: date) -> dict[str, tuple[date, Decimal]]:
+    """Vencimento e strike das séries, do pregão mais novo para o mais antigo, até achar todas."""
+    achados, lidos = {}, 0
+    for n in range(MAX_DIAS_BUSCA):
+        faltam = {c: d for c, d in referencias.items() if c not in achados}
+        if lidos == MAX_PREGOES or not faltam:
+            break
+        dia = hoje - timedelta(days=n)
+        if dia.weekday() >= 5 or (bruto := baixar_dia(dia)) is None:
+            continue
+        lidos += 1
+        achados |= ler_arquivo(bruto, faltam)[1]
+    return achados
+
+
 def completar_cadastro(cur, series: dict[str, tuple[date, Decimal]]) -> list[str]:
     """Preenche só o que falta em cotacoes.ativo; não toca no que existe nem mistura contratos de vencimentos diferentes."""
     feitos = []
@@ -87,9 +122,32 @@ def completar_cadastro(cur, series: dict[str, tuple[date, Decimal]]) -> list[str
 
 def pendentes(conectar, hoje: date) -> list[dict]:
     """Opções sem strike ou vencimento e o pregão do arquivo que as resolve: o da operação, se já encerrada."""
-    return [{"codigo": a["codigo"], "falta": a["falta"],
+    return [{"codigo": a["codigo"], "falta": a["falta"], "encerrada": a["so_encerrada"], "negociada_em": a["negociada_em"],
              "pregao": a["negociada_em"] if a["so_encerrada"] else pregao_esperado(hoje)}
             for a in incompletos(ler_ativos(conectar), hoje)]
+
+
+def completar_pela_b3(conectar, hoje: date, transporte=None) -> list[str]:
+    """Baixa os arquivos e completa toda série sem strike ou vencimento, sem limite de idade.
+
+    Série aberta ou sem operação: pregões recentes. Operação encerrada, ou aberta que não negociou há pouco: o pregão da
+    própria operação, em que a série com certeza negociou.
+    """
+    faltam = pendentes(conectar, hoje)
+    if not faltam:
+        return []
+    with httpx.Client(timeout=60, transport=transporte) as cliente:
+        baixar_dia = cache(lambda dia: baixar(cliente, dia))  # um pedido por arquivo
+        series = procurar(baixar_dia, {p["codigo"]: p["pregao"] for p in faltam if not p["encerrada"]}, hoje)
+        por_dia: dict[date, dict[str, date]] = {}
+        for p in faltam:
+            if p["codigo"] not in series and p["negociada_em"]:
+                por_dia.setdefault(p["negociada_em"], {})[p["codigo"]] = p["negociada_em"]
+        for dia, referencias in sorted(por_dia.items(), reverse=True):
+            if (bruto := baixar_dia(dia)) is not None:
+                series |= ler_arquivo(bruto, referencias)[1]
+    with conectar() as conn, conn.cursor() as cur:
+        return completar_cadastro(cur, series)
 
 
 def importar(conectar, bruto: bytes, hoje: date) -> dict:
