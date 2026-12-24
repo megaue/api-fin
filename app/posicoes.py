@@ -7,7 +7,7 @@ import hashlib
 import json
 import logging
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -70,6 +70,54 @@ def resumo_rf(titulos: list[dict], lancs: list[dict]) -> list[dict]:
                     "rentabilidade_bruta_pct": _q(ga / ap * 100) if ap else None,
                     "rentabilidade_liquida_pct": _q((ga - imp) / ap * 100) if ap else None})
     return out
+
+
+def rf_por_mes(lancs: list[dict]) -> list[dict]:
+    """Receita líquida da renda fixa (ganhos − IR/IOF) por mês do lançamento, em ordem."""
+    meses: dict[str, Decimal] = {}
+    for l in lancs:
+        if l.get("cancelado_em"):
+            continue
+        v = (Decimal(l["valor_bruto"]) if l["tipo"] == "ganho" else _ZERO) - Decimal(l["ir_iof"])
+        if v:
+            m = l["data"].strftime("%Y-%m")
+            meses[m] = meses.get(m, _ZERO) + v
+    return [{"mes": m, "liquido": v} for m, v in sorted(meses.items())]
+
+
+RF_DIAS_MINIMOS = 15  # menos que isso entre o primeiro aporte e o último ganho não dá um ritmo confiável
+
+
+def projecao_rf(titulos: list[dict], lancs: list[dict], hoje: date) -> dict:
+    """Ritmo de ganho da renda fixa, medido nos próprios lançamentos de cada título ativo com saldo.
+
+    Taxa diária = ganhos líquidos ÷ soma dos saldos de cada dia, do primeiro lançamento ao último ganho. Sobre o saldo atual
+    ela dá `por_dia`; `ate_fim_mes` é o que falta lançar do último ganho até o fim do mês corrente.
+    Título sem ganho lançado ou com histórico curto vai para `sem_projecao`."""
+    fim_mes = date(hoje.year + hoje.month // 12, hoje.month % 12 + 1, 1) - timedelta(days=1)
+    por_dia, ate_fim, fora = _ZERO, _ZERO, []
+    for t in titulos:
+        ls = sorted((l for l in lancs if l["titulo_id"] == t["id"] and not l.get("cancelado_em")), key=lambda l: l["data"])
+        delta = lambda l: Decimal(l["valor_bruto"]) * (-1 if l["tipo"] == "resgate" else 1)
+        saldo = sum((delta(l) for l in ls), _ZERO)
+        if not t.get("ativo", True) or saldo <= 0 or (t.get("vencimento") and t["vencimento"] < hoje):
+            continue
+        ganhos = [l["data"] for l in ls if l["tipo"] == "ganho"]
+        fim = max(ganhos) if ganhos else None
+        if fim is None or (fim - ls[0]["data"]).days < RF_DIAS_MINIMOS:
+            fora.append(t["nome"])
+            continue
+        ate = [l for l in ls if l["data"] <= fim]
+        liquido = sum((Decimal(l["valor_bruto"]) for l in ate if l["tipo"] == "ganho"), _ZERO) - sum(
+            (Decimal(l["ir_iof"]) for l in ate), _ZERO)
+        saldo_dias = sum((delta(l) * (fim - l["data"]).days for l in ate), _ZERO)
+        if liquido <= 0 or saldo_dias <= 0:
+            fora.append(t["nome"])
+            continue
+        dia = saldo * liquido / saldo_dias
+        por_dia += dia
+        ate_fim += dia * max(0, (fim_mes - fim).days)
+    return {"por_dia": por_dia.quantize(Decimal("0.0001")), "ate_fim_mes": _q(ate_fim), "sem_projecao": fora}
 
 
 def exposicao_ativos(carteira: dict[str, Decimal], calls_vendidas: list[dict], calls_compradas: list[dict],
@@ -737,6 +785,7 @@ def posicoes(request: Request):
             "renda_fixa": rf, "total_rf": {"aportado": sum((r["aportado"] for r in rf), _ZERO),
                                            "saldo": sum((r["saldo"] for r in rf), _ZERO),
                                            "ganhos_brutos": sum((r["ganhos_brutos"] for r in rf), _ZERO)},
+            "rf_mensal": rf_por_mes(rfl), "rf_projecao": projecao_rf(titulos, rfl, date.today()),
             "aviso": "Preço atual = última cotação cadastrada; preço médio inclui taxas de compra. PM ajustado = (custo − resultado das opções encerradas sem exercício − proventos líquidos) ÷ quantidade; Resultado ajustado = resultado + resultado das opções + proventos líquidos (% sobre o custo); operações exercidas não entram; sem vínculo, o ativo é inferido pela raiz da série."}
 
 

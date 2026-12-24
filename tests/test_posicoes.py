@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.posicoes import exposicao_ativos, posicao_acoes, resumo_rf
+from app.posicoes import exposicao_ativos, posicao_acoes, projecao_rf, resumo_rf, rf_por_mes
 
 
 def L(i, d, t, q, p, tx=0, canc=None, ativo="PETR4"):
@@ -35,6 +35,34 @@ def test_rf_resumo():
           {"titulo_id": 1, "tipo": "ganho", "valor_bruto": D(999), "ir_iof": D(0), "cancelado_em": 1}]
     r = resumo_rf(t, ls)[0]
     assert r["saldo"] == 900 and r["rentabilidade_bruta_pct"] == 10 and r["ganhos_liquidos"] == 85
+
+
+def rf(d, t, v, ir=0, tid=1, canc=None):
+    return {"titulo_id": tid, "data": date.fromisoformat(d), "tipo": t, "valor_bruto": D(v), "ir_iof": D(ir),
+            "cancelado_em": canc}
+
+
+def test_rf_por_mes_liquido_sem_cancelados():
+    ls = [rf("2026-12-10", "ganho", 50, 5), rf("2026-11-01", "aporte", 1000), rf("2026-11-30", "ganho", 20),
+          rf("2026-12-12", "resgate", 300, 4), rf("2026-12-13", "ganho", 999, canc=1)]
+    assert rf_por_mes(ls) == [{"mes": "2026-11", "liquido": 20}, {"mes": "2026-12", "liquido": 41}]
+
+
+def test_projecao_rf_pelo_ritmo_dos_ganhos():
+    t = [{"id": 1, "nome": "LFTS11", "ativo": True}]
+    # 1000 por 30 dias rendeu 30: 0,1% ao dia; o saldo passa a 1030, mais 970 aportados depois do último ganho = 2000
+    ls = [rf("2026-11-01", "aporte", 1000), rf("2026-12-01", "ganho", 30), rf("2026-12-05", "aporte", 970)]
+    r = projecao_rf(t, ls, date(2026, 12, 24))
+    assert r == {"por_dia": D("2"), "ate_fim_mes": D("60"), "sem_projecao": []}  # 30 dias, de 01 a 31/12
+
+
+def test_projecao_rf_sem_historico_ou_encerrado():
+    t = [{"id": 1, "nome": "Novo", "ativo": True}, {"id": 2, "nome": "Resgatado", "ativo": True},
+         {"id": 3, "nome": "Curto", "ativo": True}]
+    ls = [rf("2026-12-01", "aporte", 1000), rf("2026-10-01", "aporte", 100, tid=2), rf("2026-11-01", "ganho", 1, tid=2),
+          rf("2026-11-02", "resgate", 101, tid=2), rf("2026-12-01", "aporte", 100, tid=3), rf("2026-12-02", "ganho", 5, tid=3)]
+    r = projecao_rf(t, ls, date(2026, 12, 24))
+    assert r == {"por_dia": 0, "ate_fim_mes": 0, "sem_projecao": ["Novo", "Curto"]}
 
 
 def c(a, q, k, v="2026-12-18"):
